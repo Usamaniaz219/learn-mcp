@@ -1,0 +1,11 @@
+{
+  // The Worker's name. Each bootcamp step deploys as its own Worker,
+  // so step 1 stays live while later steps are graded.
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Today's date in UTC. From 2026-08-04 on, Node.js compatibility
+  // (which the MCP handler needs for AsyncLocalStorage) is on by default,
+  // so no nodejs_compat flag is needed.
+  "compatibility_date": "2026-12-07",
+  "observability": { "enabled": true }
+}
