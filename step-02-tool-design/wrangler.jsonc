@@ -1,0 +1,16 @@
+{
+  // The Worker's name. Each bootcamp step deploys as its own Worker,
+  // so earlier steps stay live while later steps are graded.
+  "name": "learn-mcp-step-02",
+  "main": "src/index.ts",
+  // Today's date in UTC. From 2026-08-04 on, Node.js compatibility
+  // (which the MCP handler needs for AsyncLocalStorage) is on by default,
+  // so no nodejs_compat flag is needed.
+  "compatibility_date": "2026-12-09",
+  "observability": { "enabled": true },
+  // Workers KV namespace "learn-mcp-step-02-notes", where the notes live.
+  // The code reaches it as env.NOTES. The id is not a secret.
+  "kv_namespaces": [
+    { "binding": "NOTES", "id": "7122f02dc26c40b489d524195e577275" }
+  ]
+}

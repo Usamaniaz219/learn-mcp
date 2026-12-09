@@ -1,0 +1,3 @@
+# No secrets are needed in step 2.
+# Later steps list their local secrets here with placeholder values.
+# Copy this file to .dev.vars (which git ignores) and fill in real values.
