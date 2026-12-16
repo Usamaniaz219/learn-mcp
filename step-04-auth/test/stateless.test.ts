@@ -38,7 +38,7 @@ async function rpc<T>(id: number, method: string, params: Record<string, unknown
   };
   if (mcpName) headers["mcp-name"] = mcpName;
 
-  const response = await exports.default.fetch("https://example.com/mcp", {
+  const response = await exports.default!.fetch("https://example.com/mcp", {
     method: "POST",
     headers,
     body: JSON.stringify({
