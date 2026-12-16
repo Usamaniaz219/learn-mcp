@@ -2,7 +2,15 @@
 // the Worker's memory, and that concurrent calls stay separate.
 // Each test file gets its own empty, local copy of the NOTES namespace.
 import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { BASE, signUpAndGetToken } from "./auth-helpers";
+
+// /mcp is locked from step 4 on, so these tests sign up once and send that
+// user's token with every call.
+let token = "";
+beforeAll(async () => {
+  token = await signUpAndGetToken("tester@example.com", "Tester");
+});
 
 interface ResourcesListReply {
   result: { resources: { uri: string; name: string; mimeType?: string }[] };
@@ -35,10 +43,14 @@ async function rpc<T>(id: number, method: string, params: Record<string, unknown
     // protocol version it speaks, and names its method in headers too.
     "mcp-protocol-version": "2026-07-28",
     "mcp-method": method,
+    authorization: `Bearer ${token}`,
+    // Real requests always carry a Host header; the MCP handler refuses
+    // localhost requests without one (protection against DNS rebinding).
+    host: "localhost:5173",
   };
   if (mcpName) headers["mcp-name"] = mcpName;
 
-  const response = await exports.default!.fetch("https://example.com/mcp", {
+  const response = await exports.default!.fetch(`${BASE}/mcp`, {
     method: "POST",
     headers,
     body: JSON.stringify({

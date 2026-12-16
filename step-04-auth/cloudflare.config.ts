@@ -4,7 +4,14 @@ import { bindings, defineConfig } from "cf/config";
 // No secrets go in this file: it is committed. Local secrets live in the
 // git-ignored .dev.vars (see .dev.vars.example), deployed ones are Worker
 // secrets set with `npx cf workers secrets update`.
-export default defineConfig({
+// This Worker's public address, used by Better Auth as its own URL and for
+// the /mcp audience in tokens. Not a secret. `npm run dev` serves on 5173.
+const DEPLOYED_URL = "https://learn-mcp-step-04.usama-niaz-mcp-219.workers.dev";
+const LOCAL_URL = "http://localhost:5173";
+
+// A function of the mode: "production" when deploying, "development" for
+// `npm run dev`, "test" for the tests.
+export default defineConfig(({ mode }) => ({
 	worker: {
 		// Each bootcamp step deploys as its own Worker, so earlier steps stay
 		// live while later steps are graded.
@@ -22,6 +29,16 @@ export default defineConfig({
 			NOTES: bindings.kv({
 				id: "4f95601df769478b915e0837ca6c8771",
 			}),
+			// D1 database "learn-mcp-step-04-auth": Better Auth's sign-in data
+			// (users, sessions, companies, members, signing keys). Only auth data
+			// lives here; notes stay in KV. The code reaches it as env.AUTH_DB.
+			AUTH_DB: bindings.d1({
+				name: "learn-mcp-step-04-auth",
+				id: "d080f190-f16c-4349-b96b-55995565c81e",
+			}),
+			BETTER_AUTH_URL: bindings.text(mode === "production" ? DEPLOYED_URL : LOCAL_URL),
+			// Set locally in .dev.vars and, when deployed, as a Worker secret.
+			BETTER_AUTH_SECRET: bindings.secret(),
 		},
 	},
-});
+}));

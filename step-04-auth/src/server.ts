@@ -14,6 +14,7 @@ import {
   type ServerNotifier,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import type { Caller } from "./caller";
 
 // One note, exactly as it is stored in KV under the key "note:<id>".
 interface Note {
@@ -30,8 +31,13 @@ interface NoteSummary {
   createdAt: string;
 }
 
-const KEY_PREFIX = "note:";
-const noteKey = (id: string) => `${KEY_PREFIX}${id}`;
+// Every note key starts with the company and the owner, taken from the
+// verified token (never from a tool argument):
+//   org:<orgId>:user:<userId>:note:<noteId>
+// Each user's tools only ever build keys under their own prefix and only list
+// that prefix, so another user's note is simply out of reach, even if its id
+// is guessed. (Step 3's keys were just "note:<id>", readable by anyone.)
+const notePrefix = (caller: Caller) => `org:${caller.orgId}:user:${caller.userId}:note:`;
 
 // Shared field schemas, so every tool describes an id the same way.
 const noteId = z
@@ -74,7 +80,12 @@ const notFound = (id: string) =>
 
 // notify publishes list-changed notices to clients listening on
 // subscriptions/listen (see src/index.ts for why it lives on the handler).
-export function createServer(env: Env, notify: ServerNotifier): McpServer {
+// caller is the verified user, company and role for THIS request (src/caller.ts).
+// It keeps each user's notes apart and decides who may call admin tools.
+export function createServer(env: Env, notify: ServerNotifier, caller: Caller): McpServer {
+  const KEY_PREFIX = notePrefix(caller);
+  const noteKey = (id: string) => `${KEY_PREFIX}${id}`;
+
   const server = new McpServer({
     name: "learn-mcp-step-04",
     version: "1.0.0",
@@ -331,6 +342,54 @@ export function createServer(env: Env, notify: ServerNotifier): McpServer {
       return {
         description: tag ? `Weekly summary of notes about "${tag}"` : "Weekly summary of all notes",
         messages: [{ role: "user", content: { type: "text", text } }],
+      };
+    },
+  );
+
+  // ---- Admin-only tool --------------------------------------------------
+  // list_company_members: who is in the caller's company, and their roles.
+  // The role check runs in the handler on EVERY call. Hiding a tool from a
+  // list is not protection: a script can call any tool by name.
+  server.registerTool(
+    "list_company_members",
+    {
+      title: "List company members (admins only)",
+      description:
+        "List the people in your company with their name, email and role (admin or member). Only company admins may use this; for members it returns a permission error.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        members: z.array(
+          z.object({ name: z.string(), email: z.string(), role: z.string(), joinedAt: z.string() }),
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async () => {
+      if (caller.role !== "admin") {
+        return toolError(
+          "Forbidden (403): only company admins can list members. Your role in this company is member. Ask an admin if you need this list.",
+        );
+      }
+      // Only the caller's own company, from the verified token.
+      const { results } = await env.AUTH_DB.prepare(
+        `select u."name" as name, u."email" as email, m."role" as role, m."createdAt" as joinedAt
+           from "member" m join "user" u on u."id" = m."userId"
+          where m."organizationId" = ?
+          order by m."createdAt"`,
+      )
+        .bind(caller.orgId)
+        .all<{ name: string; email: string; role: string; joinedAt: string }>();
+      const members = results.map((r) => ({ ...r, joinedAt: String(r.joinedAt) }));
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text:
+              `${members.length} member(s) in your company:\n` +
+              members.map((m) => `- ${m.name} <${m.email}>: ${m.role}`).join("\n"),
+          },
+        ],
+        structuredContent: { members },
       };
     },
   );
