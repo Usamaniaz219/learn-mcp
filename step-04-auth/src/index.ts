@@ -61,8 +61,25 @@ const getGuardedMcp = () =>
     { resource: `${env.BETTER_AUTH_URL}/mcp` },
   ));
 
+// Security headers for the sign-in and consent pages:
+// - frame-ancestors 'none' / X-Frame-Options: no other site may show these
+//   pages inside a frame, so nobody can trick you into clicking "Allow"
+//   on an invisible copy (clickjacking).
+// - no-store: the browser doesn't keep copies of the pages.
+// - no-referrer: the signed sign-in link in the address bar isn't sent to
+//   other sites.
+// - nosniff: the browser treats the page only as the HTML we say it is.
 const html = (body: string) =>
-  new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+  new Response(body, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "frame-ancestors 'none'",
+      "x-frame-options": "DENY",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
+  });
 
 export default {
   async fetch(request): Promise<Response> {
@@ -70,6 +87,10 @@ export default {
 
     // Door 1: the MCP endpoint, locked: every request needs a valid token.
     if (url.pathname === "/mcp") {
+      // A browser asks permission (an OPTIONS "preflight") before calling
+      // from a web page. It carries no token and gets no data, so the MCP
+      // handler answers it with its CORS headers; everything else needs a token.
+      if (request.method === "OPTIONS") return mcpHandler.fetch(request);
       return getGuardedMcp()(request);
     }
 
