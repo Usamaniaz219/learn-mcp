@@ -1,0 +1,8 @@
+# Local secrets for `npm run dev`. Copy this file to .dev.vars (which git
+# ignores) and replace the placeholder with a real value. Never commit .dev.vars.
+#
+# BETTER_AUTH_SECRET signs sessions and the login/consent links. Make one with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+# Use a different value for the deployed Worker (set it with
+# `npx cf workers secrets update BETTER_AUTH_SECRET` in your own terminal).
+BETTER_AUTH_SECRET=replace-with-a-long-random-value
