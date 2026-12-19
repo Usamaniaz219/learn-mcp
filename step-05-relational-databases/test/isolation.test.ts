@@ -1,5 +1,4 @@
-// Prompt 6: each user sees only their own notes, and only admins may call the
-// admin tool. Every call goes through /mcp with a real token, like Claude's.
+// Only admins may call the admin tool. Every call goes through /mcp with a real token, like Claude's.
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { BASE, decodePayload, signUpAndGetToken } from "./auth-helpers";
@@ -52,42 +51,6 @@ async function callToolAs(token: string, name: string, args: Record<string, unkn
 }
 
 const textOf = (reply: ToolReply) => reply.result.content.map((c) => c.text).join("\n");
-
-describe("per-user notes", () => {
-  it("one user can't read, list or delete another user's note", async () => {
-    const ali = await signUpAndGetToken("ali@karachi-foods.test", "Ali");
-    const sara = await signUpAndGetToken("sara@quetta-wholesale.test", "Sara");
-
-    const created = await callToolAs(ali, "create_note", { title: "Karachi Foods", body: "Price list on Friday." });
-    const id = created.result.structuredContent!.id as string;
-
-    // Sara knows (or guesses) the id, but her calls only look under her own prefix.
-    const read = await callToolAs(sara, "get_note", { id });
-    expect(read.result.isError).toBe(true);
-    expect(textOf(read)).not.toContain("Price list");
-
-    const list = await callToolAs(sara, "list_notes", {});
-    expect(list.result.structuredContent!.notes).toEqual([]);
-
-    const del = await callToolAs(sara, "delete_note", { id });
-    expect(del.result.isError).toBe(true);
-
-    // Ali's note is untouched and still his.
-    const mine = await callToolAs(ali, "get_note", { id });
-    expect(mine.result.structuredContent).toMatchObject({ id, title: "Karachi Foods" });
-  });
-
-  it("stores notes under org:<orgId>:user:<userId>:note:<id>, taken from the token", async () => {
-    const token = await signUpAndGetToken("hina@lahore-traders.test", "Hina");
-    const { sub, org } = decodePayload(token);
-    const created = await callToolAs(token, "create_note", { title: "Lahore Traders", body: "Follow up." });
-    const id = created.result.structuredContent!.id as string;
-
-    const stored = await env.NOTES.get(`org:${org}:user:${sub}:note:${id}`);
-    expect(stored).not.toBeNull();
-    expect(await env.NOTES.get(`note:${id}`)).toBeNull();
-  });
-});
 
 describe("list_company_members (admin only)", () => {
   it("lets an admin see their company's members", async () => {

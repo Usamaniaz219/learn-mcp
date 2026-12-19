@@ -24,15 +24,9 @@ export default defineConfig(({ mode }) => ({
 			enabled: true,
 		},
 		env: {
-			// TEMPORARY: the notes tools still use KV until prompt 2 replaces them
-			// with Neon sales data and removes this binding. This id is step 04's
-			// namespace, so do NOT deploy step 05 before prompt 2 is done.
-			NOTES: bindings.kv({
-				id: "4f95601df769478b915e0837ca6c8771",
-			}),
 			// D1 database "learn-mcp-step-05-auth": Better Auth's sign-in data
 			// (users, sessions, companies, members, signing keys). Only auth data
-			// lives here; notes stay in KV. The code reaches it as env.AUTH_DB.
+			// lives here; the sales data is in Neon. The code reaches it as env.AUTH_DB.
 			AUTH_DB: bindings.d1({
 				name: "learn-mcp-step-05-auth",
 				id: "5dd64eb6-4299-4c89-80de-6624103320f2",
@@ -40,6 +34,11 @@ export default defineConfig(({ mode }) => ({
 			BETTER_AUTH_URL: bindings.text(mode === "production" ? DEPLOYED_URL : LOCAL_URL),
 			// Set locally in .dev.vars and, when deployed, as a Worker secret.
 			BETTER_AUTH_SECRET: bindings.secret(),
+			// Neon Postgres connection string (it holds a password): the business
+			// database with the sales data. Locally it is the dev branch, from
+			// .dev.vars; deployed, a Worker secret pointing at the step-05 branch.
+			// Tests replace it with TEST_DATABASE_URL (see vitest.config.ts).
+			DATABASE_URL: bindings.secret(),
 		},
 	},
 }));

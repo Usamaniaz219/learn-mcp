@@ -1,8 +1,15 @@
-# Local secrets for `npm run dev`. Copy this file to .dev.vars (which git
-# ignores) and replace the placeholder with a real value. Never commit .dev.vars.
+# Local secrets for `npm run dev` and the tests. Copy this file to .dev.vars
+# (which git ignores) and replace the placeholders. Never commit .dev.vars.
 #
 # BETTER_AUTH_SECRET signs sessions and the login/consent links. Make one with:
 #   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 # Use a different value for the deployed Worker (set it with
 # `npx cf workers secrets update BETTER_AUTH_SECRET` in your own terminal).
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
+
+# Neon connection strings (Neon console, Connect, pooling OFF). They hold a
+# password. DATABASE_URL is the dev branch, used by `npm run dev` and
+# `npm run db:migrate`. TEST_DATABASE_URL is the test branch, which the tests
+# WIPE and rebuild on every run, so never point it at dev or step-05.
+DATABASE_URL=postgresql://user:password@ep-dev-branch.neon.tech/neondb?sslmode=require
+TEST_DATABASE_URL=postgresql://user:password@ep-test-branch.neon.tech/neondb?sslmode=require
