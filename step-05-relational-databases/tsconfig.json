@@ -21,6 +21,7 @@
     "src/**/*.ts",
     "test/**/*.ts",
     "scripts/migrate*.ts",
+    "scripts/seed*.ts",
     "scripts/query.ts",
     ".cloudflare/types/**/*.d.ts"
   ]
