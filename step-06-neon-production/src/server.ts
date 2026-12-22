@@ -2,6 +2,9 @@
 // Never move the McpServer to module level: concurrent requests would then
 // share it (see test/stateless.test.ts).
 //
+// Step 6 adds list_orders (paged) and get_sales_summary (totals), whose SQL
+// is in src/reports.ts.
+//
 // Step 5: the KV notes tools are gone. The business data (Stockroom's sales)
 // lives in Neon Postgres, reached through src/db.ts. Three read-only tools sit
 // on top of it; the SQL behind them is fixed and reviewed (src/sales.ts), and
@@ -21,6 +24,15 @@ import {
   SCHEMA_CONSTRAINTS_SQL,
   bind,
 } from "./sales";
+import {
+  LIST_ORDERS_SQL,
+  SUMMARIES,
+  SUMMARY_GROUPS,
+  SUMMARY_TOTAL_SQL,
+  decodeCursor,
+  encodeCursor,
+  type OrderRow,
+} from "./reports";
 
 // A result row: column name -> a text, number or empty value.
 const rowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
@@ -32,7 +44,13 @@ const asText = (rows: Row[]) =>
     ? "(no rows)"
     : [Object.keys(rows[0]!).join(" | "), ...rows.map((r) => Object.values(r).map((v) => v ?? "").join(" | "))].join("\n");
 
-// All three tools only read, never change anything, and talk only to our own database.
+// A calendar date, YYYY-MM-DD, that really exists (not 2026-02-30).
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use the form YYYY-MM-DD, e.g. 2026-11-30.")
+  .refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), "That date doesn't exist.");
+
+// The read tools only read, never change anything, and talk only to our own database.
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 // A recoverable error: isError tells the model the call failed, and the text
@@ -178,6 +196,103 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
         ],
         structuredContent: { comparison, flat, normalized, anomalies },
       };
+    },
+  );
+
+  // ---- list_orders --------------------------------------------------------
+  server.registerTool(
+    "list_orders",
+    {
+      title: "List orders",
+      description:
+        "List the signed-in user's company's orders, newest first, one page at a time. Each order shows its number, date, customer, number of lines, units and total in PKR. Filter by a date range, a customer's email or a product name. When the result has a next_cursor, call again with that cursor (and the same filters) for the next page; no next_cursor means this was the last page. Use get_sales_summary for totals instead of paging through everything.",
+      inputSchema: z.object({
+        from: isoDate.optional().describe("Optional: only orders on or after this date, YYYY-MM-DD."),
+        to: isoDate.optional().describe("Optional: only orders on or before this date, YYYY-MM-DD."),
+        customer_email: z.string().trim().email().max(200).optional().describe("Optional: only this customer's orders, by email."),
+        product_name: z.string().trim().min(1).max(100).optional().describe("Optional: only orders that include this product, by its exact name."),
+        limit: z.number().int().min(1).max(50).default(20).describe("Orders per page, 1 to 50. Default 20."),
+        cursor: z.string().max(200).optional().describe("Leave out for the first page. For the next page, pass next_cursor from the previous result, unchanged."),
+      }),
+      outputSchema: z.object({
+        orders: z.array(
+          z.object({
+            order_id: z.number(),
+            ordered_at: z.string(),
+            customer: z.string(),
+            customer_email: z.string(),
+            lines: z.number(),
+            units: z.number(),
+            total: z.number(),
+          }),
+        ),
+        next_cursor: z.string().nullable(),
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ from, to, customer_email, product_name, limit, cursor }) => {
+      if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
+      const after = cursor ? decodeCursor(cursor) : null;
+      if (cursor && !after) {
+        return toolError("That cursor isn't valid. Leave cursor out to start again from the first page.");
+      }
+      // One row more than the page, to learn whether another page exists.
+      const rows = await withDb(env, async (db) =>
+        (await db.query<OrderRow>(LIST_ORDERS_SQL, [
+          caller.orgId,
+          from ?? null,
+          to ?? null,
+          customer_email ?? null,
+          product_name ?? null,
+          after?.date ?? null,
+          after?.orderId ?? null,
+          limit + 1,
+        ])).rows,
+      );
+      const orders = rows.slice(0, limit);
+      const next_cursor = rows.length > limit ? encodeCursor(orders[orders.length - 1]!) : null;
+      const text =
+        orders.length === 0
+          ? "No orders match."
+          : orders
+              .map((o) => `#${o.order_id} | ${o.ordered_at} | ${o.customer} | ${o.lines} line(s), ${o.units} unit(s) | ${o.total} PKR`)
+              .join("\n") + (next_cursor ? `\nMore orders: call again with cursor "${next_cursor}".` : "\nThat's the last page.");
+      return { content: [{ type: "text" as const, text }], structuredContent: { orders, next_cursor } };
+    },
+  );
+
+  // ---- get_sales_summary --------------------------------------------------
+  server.registerTool(
+    "get_sales_summary",
+    {
+      title: "Summarize sales",
+      description:
+        "Totals of the signed-in user's company's sales, grouped by month, product or customer, for all time or a date range: revenue in PKR, number of orders and units sold per group, plus the grand total. Use it for 'how much did we sell', trends, and top products or customers. It returns totals, not individual orders; use list_orders to see orders.",
+      inputSchema: z.object({
+        group_by: z.enum(SUMMARY_GROUPS).describe(SUMMARY_GROUPS.map((g) => `${g}: ${SUMMARIES[g].about}`).join("; ")),
+        from: isoDate.optional().describe("Optional: only sales on or after this date, YYYY-MM-DD."),
+        to: isoDate.optional().describe("Optional: only sales on or before this date, YYYY-MM-DD."),
+        top: z.number().int().min(1).max(24).default(12).describe("At most this many groups, 1 to 24. Default 12."),
+      }),
+      outputSchema: z.object({
+        group_by: z.string(),
+        groups: z.array(rowSchema),
+        total: z.object({ revenue: z.number(), orders: z.number(), units: z.number() }),
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ group_by, from, to, top }) => {
+      if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
+      const dates = [caller.orgId, from ?? null, to ?? null];
+      const { groups, total } = await withDb(env, async (db) => ({
+        groups: (await db.query<Row>(SUMMARIES[group_by].sql, [...dates, top])).rows,
+        total: (await db.query<{ revenue: number; orders: number; units: number }>(SUMMARY_TOTAL_SQL, dates)).rows[0]!,
+      }));
+      const scope = from || to ? ` (${from ?? "start"} to ${to ?? "today"})` : " (all time)";
+      const text =
+        `Sales by ${group_by}${scope}, amounts in PKR:\n${asText(groups)}\n` +
+        `Total: ${total.revenue} PKR, ${total.orders} order(s), ${total.units} unit(s).`;
+      return { content: [{ type: "text" as const, text }], structuredContent: { group_by, groups, total } };
     },
   );
 

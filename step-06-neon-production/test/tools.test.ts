@@ -1,58 +1,11 @@
 // The three read-only sales tools, called through /mcp with a real token,
 // like Claude or ChatGPT would, against the real test database.
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { withDb } from "../src/db";
 import { seedCompany } from "../scripts/seed-lib";
-import { BASE, decodePayload, signUpAndGetToken } from "./auth-helpers";
-
-interface ToolReply {
-  result?: {
-    content: { type: string; text: string }[];
-    structuredContent?: Record<string, any>;
-    isError?: boolean;
-  };
-  error?: { code: number; message: string };
-}
-
-let nextId = 1;
-
-async function rpc(token: string, method: string, params: Record<string, unknown>, name?: string) {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-    "mcp-protocol-version": "2026-07-28",
-    "mcp-method": method,
-    authorization: `Bearer ${token}`,
-    host: "localhost:5173",
-  };
-  if (name) headers["mcp-name"] = name;
-  const response = await exports.default!.fetch(`${BASE}/mcp`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: nextId++,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "tools-test", version: "1.0.0" },
-        },
-      },
-    }),
-  });
-  const text = await response.text();
-  const json = text.trimStart().startsWith("{")
-    ? text
-    : text.split("\n").find((line) => line.startsWith("data: "))!.slice(6);
-  return JSON.parse(json) as ToolReply & { result?: any };
-}
-
-const callTool = (token: string, name: string, args: Record<string, unknown>) =>
-  rpc(token, "tools/call", { name, arguments: args }, name);
+import { decodePayload, signUpAndGetToken } from "./auth-helpers";
+import { callTool, rpc } from "./mcp-client";
 
 // One user whose company gets the sample data, and one whose company has none.
 let seeded = "";
