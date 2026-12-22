@@ -1,19 +1,33 @@
 // The Worker's connection to Neon Postgres, the business database.
 //
-// pg (node-postgres) is the driver Neon recommends for Workers; step 6 puts
-// Hyperdrive in front of it. A Worker must not keep a connection open between
-// requests, so every request opens its own Client, uses it, and closes it.
+// From step 6 the Worker reaches Neon through Hyperdrive, Cloudflare's
+// connection pool, as the stockroom_app role (db/migrations/005). Hyperdrive
+// keeps a few real connections to Neon open and lends one to each request, so
+// "opening" a Client here is quick and cheap, and many requests at once don't
+// run Neon out of connections (book 19.17 and field guide F3).
+//
+// A Worker must still not keep a Client between requests: every request opens
+// its own, uses it, and closes it, which hands the connection back to the pool.
 import { Client } from "pg";
+
+// Time limits from book 19.17: connecting gets 5 seconds, which covers a Neon
+// branch waking up from idle; each query gets 3 seconds.
+const CONNECT_TIMEOUT_MS = 5_000;
+const QUERY_TIMEOUT_MS = 3_000;
 
 // Runs `work` with a fresh connection, and always closes the connection
 // afterwards, even if `work` throws.
-export async function withDb<T>(env: Pick<Env, "DATABASE_URL">, work: (db: Client) => Promise<T>): Promise<T> {
-  const db = new Client({ connectionString: env.DATABASE_URL });
+export async function withDb<T>(env: Pick<Env, "HYPERDRIVE">, work: (db: Client) => Promise<T>): Promise<T> {
+  const db = new Client({
+    connectionString: env.HYPERDRIVE.connectionString,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    query_timeout: QUERY_TIMEOUT_MS,
+  });
 
-  // If Neon drops the connection (a restart, a network blip), pg emits an
-  // "error" event. Without a listener that event is an unhandled error that
-  // crashes the request; with one it is logged, and the query that was
-  // running fails with a normal, catchable error instead.
+  // If the connection drops (a restart, a network blip), pg emits an "error"
+  // event. Without a listener that event is an unhandled error that crashes
+  // the request; with one, the query that was running fails with a normal,
+  // catchable error instead. Only the message is logged, never rows or SQL.
   db.on("error", (err) => console.error("Postgres connection error:", err.message));
 
   await db.connect();

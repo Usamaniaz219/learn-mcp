@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -21,16 +22,28 @@ export default defineConfig(async () => {
     throw new Error("TEST_DATABASE_URL is the same as DATABASE_URL. The tests wipe their database: use the separate test branch.");
   }
 
+  // The Worker in the tests connects like the deployed one: as stockroom_app,
+  // the role with no BYPASSRLS (migration 005), not as the owner. Each run
+  // makes a throwaway password for it on the test branch; global-setup.ts sets
+  // it after the migrations have created the role.
+  const appPassword = randomBytes(24).toString("base64url");
+  process.env.TEST_APP_PASSWORD = appPassword;
+  const appUrl = new URL(testUrl);
+  appUrl.username = "stockroom_app";
+  appUrl.password = appPassword;
+
   return {
     plugins: [
       cloudflareTest({
         config: true,
         miniflare: {
+          // Replaces the HYPERDRIVE binding's local connection string from
+          // cloudflare.config.ts (the dev branch) with the test branch.
+          hyperdrives: { HYPERDRIVE: appUrl.toString() },
           bindings: {
             // A throwaway value used only inside tests. The real secrets are
             // in .dev.vars (local) and Worker secrets (deployed).
             BETTER_AUTH_SECRET: "test-only-secret-not-used-anywhere-else",
-            DATABASE_URL: testUrl,
             TEST_MIGRATIONS: migrations,
           },
         },

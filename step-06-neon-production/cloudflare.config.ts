@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { bindings, defineConfig } from "cf/config";
 
 // Typed config for the Cloudflare CLI (cf). It replaces wrangler.jsonc.
@@ -8,6 +9,17 @@ import { bindings, defineConfig } from "cf/config";
 // the /mcp audience in tokens. Not a secret. `npm run dev` serves on 5173.
 const DEPLOYED_URL = "https://learn-mcp-step-06.usama-niaz-mcp-219.workers.dev";
 const LOCAL_URL = "http://localhost:5173";
+
+// The Hyperdrive config in front of the step-06 Neon branch, created with
+// `npm run hyperdrive:create` (scripts/hyperdrive-create.ts). Its ID
+// isn't a secret: the password lives inside Hyperdrive, not here.
+const HYPERDRIVE_ID = "d07adf0fa91c42999caa77bc424c92d9";
+
+// `npm run dev` has no Hyperdrive in between: it connects straight to the
+// dev branch as stockroom_app. That connection string holds a password, so it
+// is read from the git-ignored .dev.vars (HYPERDRIVE_LOCAL_URL, written by
+// `npm run db:role-password`), never written in this committed file.
+if (existsSync(".dev.vars")) process.loadEnvFile(".dev.vars");
 
 // A function of the mode: "production" when deploying, "development" for
 // `npm run dev`, "test" for the tests.
@@ -34,11 +46,15 @@ export default defineConfig(({ mode }) => ({
 			BETTER_AUTH_URL: bindings.text(mode === "production" ? DEPLOYED_URL : LOCAL_URL),
 			// Set locally in .dev.vars and, when deployed, as a Worker secret.
 			BETTER_AUTH_SECRET: bindings.secret(),
-			// Neon Postgres connection string (it holds a password): the business
-			// database with the sales data. Locally it is the dev branch, from
-			// .dev.vars; deployed, a Worker secret pointing at the step-06 branch.
-			// Tests replace it with TEST_DATABASE_URL (see vitest.config.ts).
-			DATABASE_URL: bindings.secret(),
+			// Neon Postgres, the business database with the sales data, reached
+			// through Hyperdrive's pool as the stockroom_app role (migration 005).
+			// The code reads env.HYPERDRIVE.connectionString. Query caching is off
+			// in the Hyperdrive config. Tests point it at the test branch
+			// (see vitest.config.ts).
+			HYPERDRIVE: bindings.hyperdrive({
+				id: HYPERDRIVE_ID,
+				dev: { connectionString: process.env.HYPERDRIVE_LOCAL_URL },
+			}),
 		},
 	},
 }));

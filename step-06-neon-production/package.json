@@ -11,8 +11,12 @@
     "typecheck": "cf workers types && tsc",
     "db:migrate": "node --env-file=.dev.vars scripts/migrate.ts",
     "db:migrate:test": "node --env-file=.dev.vars scripts/migrate.ts TEST_DATABASE_URL",
+    "db:migrate:production": "node --env-file=.dev.vars scripts/migrate.ts PRODUCTION_DATABASE_URL",
     "db:query": "node --env-file=.dev.vars scripts/query.ts",
-    "db:seed": "node --env-file=.dev.vars scripts/seed.ts"
+    "db:seed": "node --env-file=.dev.vars scripts/seed.ts",
+    "db:role-password": "node --env-file=.dev.vars scripts/role-password.ts",
+    "db:role-password:production": "node --env-file=.dev.vars scripts/role-password.ts production",
+    "hyperdrive:create": "node scripts/hyperdrive-create.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "^1.7.30",

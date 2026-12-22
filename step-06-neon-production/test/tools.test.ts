@@ -119,11 +119,13 @@ describe("the sales tools", () => {
   it("runs all ten questions without an error", async () => {
     const list = await rpc(seeded, "tools/list", {});
     const names = list.result.tools.find((t: any) => t.name === "answer_business_question").inputSchema.properties.question.enum;
-    for (const question of names) {
-      const reply = await callTool(seeded, "answer_business_question", { question, month: "2026-06" });
-      expect(reply.result?.isError, question).toBeFalsy();
-    }
-  });
+    // Ten calls, each with its own trip to Neon: run them side by side, and
+    // allow a minute, because from far away each trip can take a few seconds.
+    const replies = await Promise.all(
+      names.map((question: string) => callTool(seeded, "answer_business_question", { question, month: "2026-06" })),
+    );
+    replies.forEach((reply, i) => expect(reply.result?.isError, names[i]).toBeFalsy());
+  }, 60_000);
 
   it("price_changes shows the bottle sold at 1200 while today's price is 1500 (the copy kept on purpose)", async () => {
     const reply = await callTool(seeded, "answer_business_question", { question: "price_changes" });

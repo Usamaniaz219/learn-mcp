@@ -20,6 +20,9 @@ export default async function setup() {
     await db.query("drop schema if exists public cascade");
     await db.query("create schema public");
     await migrate(db, join(dirname(fileURLToPath(import.meta.url)), "..", "db", "migrations"));
+    // Migration 005 created stockroom_app; give it this run's throwaway
+    // password (made in vitest.config.ts) so the Worker can connect as it.
+    await db.query(`alter role stockroom_app password ${db.escapeLiteral(process.env.TEST_APP_PASSWORD!)}`);
   } finally {
     await db.end();
   }
