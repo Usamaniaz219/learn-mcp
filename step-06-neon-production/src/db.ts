@@ -39,3 +39,22 @@ export async function withDb<T>(env: Pick<Env, "HYPERDRIVE">, work: (db: Client)
     await db.end().catch((err: Error) => console.error("Postgres close error:", err.message));
   }
 }
+
+// Runs `work` inside ONE transaction: BEGIN, the work, then COMMIT. If `work`
+// throws, ROLLBACK undoes everything it did, so a write never half-succeeds
+// (an order saved without its lines, for example).
+// Step 6's row-level security will turn this into forTenant, which also sets
+// the company for the transaction.
+export async function withTransaction<T>(env: Pick<Env, "HYPERDRIVE">, work: (db: Client) => Promise<T>): Promise<T> {
+  return withDb(env, async (db) => {
+    await db.query("begin");
+    try {
+      const result = await work(db);
+      await db.query("commit");
+      return result;
+    } catch (err) {
+      await db.query("rollback").catch(() => {});
+      throw err;
+    }
+  });
+}

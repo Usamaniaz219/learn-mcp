@@ -3,7 +3,8 @@
 // share it (see test/stateless.test.ts).
 //
 // Step 6 adds list_orders (paged) and get_sales_summary (totals), whose SQL
-// is in src/reports.ts.
+// is in src/reports.ts, and create_order (src/orders.ts), the first tool
+// that writes, in one transaction.
 //
 // Step 5: the KV notes tools are gone. The business data (Stockroom's sales)
 // lives in Neon Postgres, reached through src/db.ts. Three read-only tools sit
@@ -12,7 +13,8 @@
 import { McpServer, type ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Caller } from "./caller";
-import { withDb } from "./db";
+import { withDb, withTransaction } from "./db";
+import { OrderProblem, createOrder } from "./orders";
 import {
   BUSINESS_TABLES,
   COMPARISON_NAMES,
@@ -293,6 +295,67 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
         `Sales by ${group_by}${scope}, amounts in PKR:\n${asText(groups)}\n` +
         `Total: ${total.revenue} PKR, ${total.orders} order(s), ${total.units} unit(s).`;
       return { content: [{ type: "text" as const, text }], structuredContent: { group_by, groups, total } };
+    },
+  );
+
+  // ---- create_order -------------------------------------------------------
+  server.registerTool(
+    "create_order",
+    {
+      title: "Create an order",
+      description:
+        "Record a NEW sales order for the signed-in user's company: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved. Use it only when the user clearly asks to record or place an order; confirm the customer, products and quantities with the user first. Returns the new order number, its lines and total in PKR.",
+      inputSchema: z.object({
+        customer_email: z.string().trim().email().max(200).describe("The customer's email, as stored for your company."),
+        items: z
+          .array(
+            z.object({
+              product_name: z.string().trim().min(1).max(100).describe("The product's exact name in your catalog."),
+              quantity: z.number().int().min(1).max(1000).describe("How many, 1 to 1000."),
+            }),
+          )
+          .min(1)
+          .max(20)
+          .refine(
+            (items) => new Set(items.map((i) => i.product_name.toLowerCase())).size === items.length,
+            "Each product may appear only once: add the quantities together instead.",
+          )
+          .describe("The order lines, 1 to 20, each product once."),
+        ordered_at: isoDate
+          // Up to one day ahead of UTC, because the user's "today" (Pakistan is
+          // UTC+5) can already be tomorrow in UTC.
+          .refine((d) => d <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), "The order date can't be in the future.")
+          .optional()
+          .describe("Optional: the order date, YYYY-MM-DD. Leave out for today."),
+      }),
+      outputSchema: z.object({
+        order_id: z.number(),
+        ordered_at: z.string(),
+        customer: z.string(),
+        customer_email: z.string(),
+        lines: z.array(z.object({ product: z.string(), quantity: z.number(), unit_price: z.number(), line_total: z.number() })),
+        total: z.number(),
+      }),
+      // It adds data (not read-only), but never changes or deletes existing
+      // rows (not destructive). Calling it twice makes two orders (not
+      // idempotent). It talks only to our own database (not open-world).
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (input) => {
+      try {
+        const order = await withTransaction(env, (db) => createOrder(db, caller.orgId, input));
+        const text =
+          `Created order #${order.order_id} on ${order.ordered_at} for ${order.customer} (${order.customer_email}):\n` +
+          order.lines.map((l) => `- ${l.quantity} x ${l.product} at ${l.unit_price} = ${l.line_total} PKR`).join("\n") +
+          `\nTotal: ${order.total} PKR.`;
+        return { content: [{ type: "text" as const, text }], structuredContent: { ...order } };
+      } catch (err) {
+        if (err instanceof OrderProblem) return toolError(`${err.message} Nothing was saved.`);
+        // Anything else: no database details (rows, SQL, connection) go to
+        // the model or the logs, only that it failed.
+        console.error("create_order failed:", (err as { code?: string }).code ?? "unknown");
+        return toolError("The order couldn't be saved because of a database problem. Nothing was saved. Try again in a few seconds.");
+      }
     },
   );
 
