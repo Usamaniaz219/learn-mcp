@@ -110,6 +110,18 @@ erDiagram
 
 **Constraints:** `NOT NULL` on every column; `CHECK` on quantity and prices (> 0), names (not empty) and email (has an @); `UNIQUE` on email, product name and category name per company; foreign keys with the default rule, so deleting a customer who still has orders is refused.
 
+## The tools (read-only, fixed SQL)
+
+The model never writes SQL. Each tool takes named options only, and runs SQL written and reviewed in `src/sales.ts`, with every value passed as a parameter (`$1`, `$2`, ...). `$1` is always the caller's company, taken from the verified token, so a company only sees its own rows. All three tools are marked `readOnlyHint: true`.
+
+| Tool | Input | What it returns |
+| --- | --- | --- |
+| `describe_schema` | none | the five tables: columns, types, primary keys, foreign keys, UNIQUE and CHECK rules, read live from Postgres's catalog; no data rows |
+| `answer_business_question` | `question` (one of 10), optional `month` (`YYYY-MM`), optional `limit` (1 to 20) | the answer rows: `monthly_revenue`, `top_products`, `best_customers`, `revenue_by_category`, `revenue_by_city`, `average_order_value`, `repeat_customers`, `inactive_customers`, `slow_products`, `price_changes` |
+| `compare_designs` | `comparison`: `revenue_by_city`, `customer_cities` or `total_revenue` | the same question on `staging.flat_sales` and on the normalized tables, plus the flat sheet's anomalies (customers with two cities, cells with several products, lines with no price) |
+
+`staging.flat_sales` is Stockroom's original sample file, kept for `compare_designs`; it has no `org_id`, so every company sees the same sample sheet there.
+
 ## Run it
 
 ```
@@ -122,8 +134,12 @@ npm run dev
 
 ## Practice
 
-<!-- Practice: 1 ?, 2 ?, ... (your answers, before opening the key) -->
+Practice: 1 C, 2 A, 3 B, 4 B, 5 A, 6 C, 7 C, 8 D, 9 A, 10 C, 11 D, 12 C, 13 B, 14 B, 15 A
+
+Score: 13 of 15. Missed 3 (answer D): changes to project instructions reach new threads, not ones already running, so a running thread must be told in its own message box (book 12.6). Missed 7 (answer B): the Neon password goes in a Worker secret for production; `.dev.vars` stays on my PC for local development and is never uploaded by a normal deploy (book 14.7).
 
 ## Reflection
 
-<!-- Three lines in your own words: what I learned; what was hard and how I got past it; what I will learn next on my own. -->
+- Learned: how to connect the Neon database, and how to migrate the data.
+- Hard: the data is very difficult to organize, like converting it into 2NF and 3NF.
+- Next: how to run it reliably in production.
