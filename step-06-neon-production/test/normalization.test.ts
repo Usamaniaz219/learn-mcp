@@ -1,15 +1,14 @@
 // The 1NF -> 2NF -> 3NF migrations (002 to 004), checked against the real
 // test database. Each test that changes data runs inside a transaction that
 // is rolled back, so the tests never affect each other.
-import { env } from "cloudflare:workers";
 import type { Client } from "pg";
 import { describe, expect, it } from "vitest";
-import { withDb } from "../src/db";
+import { asOwner } from "./owner-db";
 import { DEMO_ORG, seedCompany } from "../scripts/seed-lib";
 
 // Runs `work`, then undoes everything it changed.
 const inRollback = (work: (db: Client) => Promise<void>) =>
-  withDb(env, async (db) => {
+  asOwner(async (db) => {
     await db.query("begin");
     try {
       await work(db);
@@ -34,7 +33,7 @@ const count = async (db: Client, sql: string) => Number((await db.query<{ n: str
 
 describe("1NF: one value per cell", () => {
   it("splits the three list cells into one row per product", async () => {
-    await withDb(env, async (db) => {
+    await asOwner(async (db) => {
       expect(await count(db, "select count(*) as n from staging.order_lines_1nf where product_name like '%,%'")).toBe(0);
       // 177 rows, 3 of which held two products: 177 - 3 + 6.
       expect(await count(db, "select count(*) as n from staging.order_lines_1nf")).toBe(180);
@@ -44,7 +43,7 @@ describe("1NF: one value per cell", () => {
 
 describe("3NF: the five tables of the demo company", () => {
   it("stores each fact once: 4 categories, 11 customers, 12 products, 111 orders, 180 lines", async () => {
-    await withDb(env, async (db) => {
+    await asOwner(async (db) => {
       const n = (table: string) => count(db, `select count(*) as n from ${table} where org_id = '${DEMO_ORG}'`);
       expect([await n("categories"), await n("customers"), await n("products"), await n("orders"), await n("order_items")])
         .toEqual([4, 11, 12, 111, 180]);
@@ -52,14 +51,14 @@ describe("3NF: the five tables of the demo company", () => {
   });
 
   it("gives Bilal one city, so the update anomaly can't happen again", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await asOwner(async (db) =>
       (await db.query("select city from customers where org_id = $1 and email = 'bilal.ahmed@example.pk'", [DEMO_ORG])).rows,
     );
     expect(rows).toEqual([{ city: "Lahore" }]);
   });
 
   it("keeps the price paid on each line: old bottle sales stay at 1200 after the price rose to 1500", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await asOwner(async (db) =>
       (await db.query<{ unit_price: string; lines: string }>(
         `select i.unit_price, count(*) as lines
            from order_items i join products p using (org_id, product_id)
@@ -69,7 +68,7 @@ describe("3NF: the five tables of the demo company", () => {
       )).rows,
     );
     expect(rows.map((r) => r.unit_price)).toEqual(["1200.00", "1500.00"]);
-    const listPrice = await withDb(env, async (db) =>
+    const listPrice = await asOwner(async (db) =>
       (await db.query("select list_price from products where name = 'Steel water bottle' and org_id = $1", [DEMO_ORG])).rows[0],
     );
     expect(listPrice).toEqual({ list_price: "1500.00" });
@@ -143,7 +142,7 @@ describe("constraints refuse bad rows, whoever sends them", () => {
 
 describe("seed: copying the demo data into a signed-in user's company", () => {
   it("copies every table into the new company, and refuses to copy twice", async () => {
-    await withDb(env, async (db) => {
+    await asOwner(async (db) => {
       const copied = await seedCompany(db, "org-seed-test");
       expect(copied).toEqual({ categories: 4, customers: 11, products: 12, orders: 111, order_items: 180 });
       await expect(seedCompany(db, "org-seed-test")).rejects.toThrow(/already has sales data/);

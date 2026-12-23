@@ -2,7 +2,8 @@
 // user's company only. Called through /mcp with a real token.
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { withDb, withTransaction } from "../src/db";
+import { forTenant } from "../src/db";
+import { asOwner } from "./owner-db";
 import { seedCompany } from "../scripts/seed-lib";
 import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool, rpc } from "./mcp-client";
@@ -17,7 +18,7 @@ beforeAll(async () => {
   seeded = await signUpAndGetToken("owner@stockroom-orders.test", "Owner");
   empty = await signUpAndGetToken("other@empty-orders.test", "Other");
   seededOrg = String(decodePayload(seeded).org);
-  await withDb(env, async (db) => {
+  await asOwner(async (db) => {
     await seedCompany(db, seededOrg);
     customerEmail = (await db.query("select email from customers where org_id = $1 order by customer_id limit 1", [seededOrg])).rows[0].email;
     products = (
@@ -27,7 +28,7 @@ beforeAll(async () => {
 });
 
 const orderCount = () =>
-  withDb(env, async (db) => Number((await db.query("select count(*) as n from orders where org_id = $1", [seededOrg])).rows[0].n));
+  asOwner(async (db) => Number((await db.query("select count(*) as n from orders where org_id = $1", [seededOrg])).rows[0].n));
 
 describe("create_order", () => {
   it("is listed as a write tool: not read-only, not destructive, not idempotent", async () => {
@@ -37,7 +38,7 @@ describe("create_order", () => {
   });
 
   it("saves the order and its lines, at today's list price, with the next order number", async () => {
-    const before = await withDb(env, async (db) =>
+    const before = await asOwner(async (db) =>
       Number((await db.query("select max(order_id) as m from orders where org_id = $1", [seededOrg])).rows[0].m),
     );
     const reply = await callTool(seeded, "create_order", {
@@ -54,7 +55,7 @@ describe("create_order", () => {
     expect(order.total).toBe(2 * products[0]!.list_price + products[1]!.list_price);
 
     // It really is in the database, lines and all.
-    const saved = await withDb(env, async (db) =>
+    const saved = await asOwner(async (db) =>
       (await db.query(
         "select count(*)::int as lines, sum(quantity * unit_price)::float8 as total from order_items where org_id = $1 and order_id = $2",
         [seededOrg, order.order_id],
@@ -141,11 +142,11 @@ describe("create_order", () => {
   });
 });
 
-describe("withTransaction", () => {
+describe("forTenant", () => {
   it("undoes everything when the work fails half-way", async () => {
     const before = await orderCount();
     await expect(
-      withTransaction(env, async (db) => {
+      forTenant(env, seededOrg, async (db) => {
         await db.query(
           `insert into orders (org_id, order_id, customer_id, ordered_at)
            select $1, 999999, customer_id, current_date from customers where org_id = $1 limit 1`,
@@ -153,7 +154,7 @@ describe("withTransaction", () => {
         );
         throw new Error("something went wrong before the lines were saved");
       }),
-    ).rejects.toThrow(/before the lines/);
+    ).rejects.toThrow(/couldn't complete this request/); // a safe message, not the original error
     expect(await orderCount()).toBe(before); // the order without lines is gone
   });
 });

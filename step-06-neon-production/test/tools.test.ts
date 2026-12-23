@@ -1,8 +1,7 @@
 // The three read-only sales tools, called through /mcp with a real token,
 // like Claude or ChatGPT would, against the real test database.
-import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { withDb } from "../src/db";
+import { asOwner } from "./owner-db";
 import { seedCompany } from "../scripts/seed-lib";
 import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool, rpc } from "./mcp-client";
@@ -15,7 +14,7 @@ beforeAll(async () => {
   seeded = await signUpAndGetToken("owner@stockroom-tools.test", "Owner");
   empty = await signUpAndGetToken("other@another-shop.test", "Other");
   seededOrg = String(decodePayload(seeded).org);
-  await withDb(env, (db) => seedCompany(db, seededOrg));
+  await asOwner((db) => seedCompany(db, seededOrg));
 });
 
 describe("the sales tools", () => {
@@ -46,7 +45,7 @@ describe("the sales tools", () => {
     const rows = reply.result!.structuredContent!.rows as { month: string; revenue: number }[];
     expect(rows).toHaveLength(12);
     const total = rows.reduce((sum, r) => sum + r.revenue, 0);
-    const check = await withDb(env, async (db) =>
+    const check = await asOwner(async (db) =>
       Number((await db.query("select sum(quantity * unit_price) as t from order_items where org_id = $1", [seededOrg])).rows[0].t),
     );
     expect(total).toBe(check);
@@ -58,7 +57,7 @@ describe("the sales tools", () => {
     expect(rows.length).toBeLessThanOrEqual(3);
     const top = rows[0]!;
     // Every November line has a price in the flat sheet, so the two must agree.
-    const flat = await withDb(env, async (db) =>
+    const flat = await asOwner(async (db) =>
       Number(
         (await db.query(
           "select sum(unit_price * quantity) as t from staging.flat_sales where customer_name = $1 and to_char(order_date, 'YYYY-MM') = '2026-11'",

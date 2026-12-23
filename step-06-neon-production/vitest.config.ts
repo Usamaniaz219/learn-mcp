@@ -39,12 +39,22 @@ export default defineConfig(async () => {
         miniflare: {
           // Replaces the HYPERDRIVE binding's local connection string from
           // cloudflare.config.ts (the dev branch) with the test branch.
-          hyperdrives: { HYPERDRIVE: appUrl.toString() },
+          hyperdrives: {
+            HYPERDRIVE: appUrl.toString(),
+            // The test branch as its owner, through the same local Hyperdrive
+            // path, because workerd can't open Neon's TLS directly (test/owner-db.ts).
+            TEST_OWNER_HYPERDRIVE: testUrl,
+          },
           bindings: {
+            // A longer query limit for the tests only (src/db.ts); the
+            // deployed Worker keeps 3 seconds.
+            TEST_QUERY_TIMEOUT_MS: "20000",
             // A throwaway value used only inside tests. The real secrets are
             // in .dev.vars (local) and Worker secrets (deployed).
             BETTER_AUTH_SECRET: "test-only-secret-not-used-anywhere-else",
             TEST_MIGRATIONS: migrations,
+            // The test branch as its owner, for setting up and checking data
+            // (test/owner-db.ts). The Worker code itself never sees it.
           },
         },
       }),
@@ -56,8 +66,14 @@ export default defineConfig(async () => {
       // into the local runtime, which can take several seconds on Windows.
       // Vitest's default of 5 seconds per test is too tight for that start-up.
       // Neon's test branch may also need a moment to wake from idle.
-      testTimeout: 20_000,
-      hookTimeout: 30_000,
+      testTimeout: 60_000,
+      hookTimeout: 120_000,
+      // One test file at a time. Every file talks to the same Neon test
+      // branch from far away; with all twelve at once, connections queue up
+      // past the connect limit in src/db.ts and fail. The data
+      // matrix's setup (two companies of sample data) also needs the longer
+      // hook limit above.
+      fileParallelism: false,
     },
   };
 });

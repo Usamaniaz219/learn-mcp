@@ -1,8 +1,7 @@
 // list_orders and get_sales_summary (step 6), called through /mcp with a real
 // token, against the real test database with the sample data.
-import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { withDb } from "../src/db";
+import { asOwner } from "./owner-db";
 import { seedCompany } from "../scripts/seed-lib";
 import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool, rpc } from "./mcp-client";
@@ -24,12 +23,12 @@ beforeAll(async () => {
   seeded = await signUpAndGetToken("owner@stockroom-reports.test", "Owner");
   empty = await signUpAndGetToken("other@empty-reports.test", "Other");
   seededOrg = String(decodePayload(seeded).org);
-  await withDb(env, (db) => seedCompany(db, seededOrg));
+  await asOwner((db) => seedCompany(db, seededOrg));
 });
 
 // Asks the database directly, to check the tools' answers another way.
 const count = async (sql: string, values: unknown[]) =>
-  withDb(env, async (db) => Number((await db.query(sql, values)).rows[0].n));
+  asOwner(async (db) => Number((await db.query(sql, values)).rows[0].n));
 
 describe("list_orders", () => {
   it("is listed as read-only", async () => {
@@ -67,7 +66,7 @@ describe("list_orders", () => {
   }, 60_000);
 
   it("filters by customer email, product name and date range", async () => {
-    const { email, product } = await withDb(env, async (db) => ({
+    const { email, product } = await asOwner(async (db) => ({
       email: (await db.query("select email from customers where org_id = $1 order by customer_id limit 1", [seededOrg])).rows[0].email as string,
       product: (await db.query("select name from products where org_id = $1 order by product_id limit 1", [seededOrg])).rows[0].name as string,
     }));
@@ -95,7 +94,7 @@ describe("list_orders", () => {
 
   it("each order's total matches its lines in order_items", async () => {
     const [first] = (await callTool(seeded, "list_orders", { limit: 1 })).result!.structuredContent!.orders as Order[];
-    const total = await withDb(env, async (db) =>
+    const total = await asOwner(async (db) =>
       Number((await db.query(
         "select sum(quantity * unit_price) as t from order_items where org_id = $1 and order_id = $2",
         [seededOrg, first!.order_id],

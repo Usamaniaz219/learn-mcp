@@ -2,7 +2,10 @@
 // Never move the McpServer to module level: concurrent requests would then
 // share it (see test/stateless.test.ts).
 //
-// Step 6 adds list_orders (paged) and get_sales_summary (totals), whose SQL
+// Step 6: every tool reaches Neon through forTenant (src/db.ts), which sets
+// the caller's company for one transaction, so row-level security (migration
+// 006) shows each company only its own rows.
+// Step 6 also adds list_orders (paged) and get_sales_summary (totals), whose SQL
 // is in src/reports.ts, and create_order (src/orders.ts), the first tool
 // that writes, in one transaction.
 //
@@ -13,7 +16,7 @@
 import { McpServer, type ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Caller } from "./caller";
-import { withDb, withTransaction } from "./db";
+import { DatabaseError, forTenant } from "./db";
 import { OrderProblem, createOrder } from "./orders";
 import {
   BUSINESS_TABLES,
@@ -90,7 +93,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       annotations: READ_ONLY,
     },
     async () => {
-      const { columns, constraints } = await withDb(env, async (db) => ({
+      const { columns, constraints } = await forTenant(env, caller.orgId, async (db) => ({
         columns: (await db.query(SCHEMA_COLUMNS_SQL, [BUSINESS_TABLES])).rows,
         constraints: (await db.query(SCHEMA_CONSTRAINTS_SQL, [BUSINESS_TABLES])).rows,
       }));
@@ -141,7 +144,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     async ({ question, month, limit }) => {
       // The company comes from the verified token, never from the model.
       const query = bind(QUESTIONS[question].sql, { org: caller.orgId, month: month ?? null, limit });
-      const rows = await withDb(env, async (db) => (await db.query<Row>(query.text, query.values)).rows);
+      const rows = await forTenant(env, caller.orgId, async (db) => (await db.query<Row>(query.text, query.values)).rows);
       const scope = month ? ` in ${month}` : "";
       return {
         content: [
@@ -179,7 +182,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     async ({ comparison }) => {
       const c = COMPARISONS[comparison];
       const normalizedQuery = bind(c.normalized, { org: caller.orgId, month: null, limit: 20 });
-      const { flat, normalized, anomalies } = await withDb(env, async (db) => ({
+      const { flat, normalized, anomalies } = await forTenant(env, caller.orgId, async (db) => ({
         flat: (await db.query<Row>(c.flat)).rows,
         normalized: (await db.query<Row>(normalizedQuery.text, normalizedQuery.values)).rows,
         anomalies: (await db.query<Row>(FLAT_ANOMALIES_SQL)).rows[0]!,
@@ -239,7 +242,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
         return toolError("That cursor isn't valid. Leave cursor out to start again from the first page.");
       }
       // One row more than the page, to learn whether another page exists.
-      const rows = await withDb(env, async (db) =>
+      const rows = await forTenant(env, caller.orgId, async (db) =>
         (await db.query<OrderRow>(LIST_ORDERS_SQL, [
           caller.orgId,
           from ?? null,
@@ -286,7 +289,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     async ({ group_by, from, to, top }) => {
       if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
       const dates = [caller.orgId, from ?? null, to ?? null];
-      const { groups, total } = await withDb(env, async (db) => ({
+      const { groups, total } = await forTenant(env, caller.orgId, async (db) => ({
         groups: (await db.query<Row>(SUMMARIES[group_by].sql, [...dates, top])).rows,
         total: (await db.query<{ revenue: number; orders: number; units: number }>(SUMMARY_TOTAL_SQL, dates)).rows[0]!,
       }));
@@ -343,7 +346,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async (input) => {
       try {
-        const order = await withTransaction(env, (db) => createOrder(db, caller.orgId, input));
+        const order = await forTenant(env, caller.orgId, (db) => createOrder(db, caller.orgId, input));
         const text =
           `Created order #${order.order_id} on ${order.ordered_at} for ${order.customer} (${order.customer_email}):\n` +
           order.lines.map((l) => `- ${l.quantity} x ${l.product} at ${l.unit_price} = ${l.line_total} PKR`).join("\n") +
@@ -351,10 +354,10 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
         return { content: [{ type: "text" as const, text }], structuredContent: { ...order } };
       } catch (err) {
         if (err instanceof OrderProblem) return toolError(`${err.message} Nothing was saved.`);
-        // Anything else: no database details (rows, SQL, connection) go to
-        // the model or the logs, only that it failed.
-        console.error("create_order failed:", (err as { code?: string }).code ?? "unknown");
-        return toolError("The order couldn't be saved because of a database problem. Nothing was saved. Try again in a few seconds.");
+        // forTenant already logged the failure (no rows, SQL or connection
+        // details) and gave it a safe message.
+        if (err instanceof DatabaseError) return toolError(`${err.message} The order was not saved.`);
+        throw err;
       }
     },
   );

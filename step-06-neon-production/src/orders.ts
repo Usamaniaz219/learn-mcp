@@ -1,9 +1,10 @@
 // create_order (step 6): the first tool that WRITES business data.
 //
-// Everything happens in one transaction (src/db.ts withTransaction), so the
+// Everything happens in one transaction (src/db.ts forTenant), so the
 // order and all its lines are saved together, or nothing is. Every value is a
 // parameter; the company ($1) comes from the verified token.
 import type { Client } from "pg";
+import { UserFacingError } from "./db";
 
 // How long one create_order may wait for another to finish (see step 1 below).
 const LOCK_WAIT_MS = 15_000;
@@ -25,7 +26,7 @@ export interface SavedOrder {
 
 // A problem the caller can fix (an unknown customer or product). Thrown inside
 // the transaction so it rolls back, then turned into a clear tool error.
-export class OrderProblem extends Error {}
+export class OrderProblem extends UserFacingError {}
 
 export async function createOrder(db: Client, orgId: string, order: NewOrder): Promise<SavedOrder> {
   // 1. Only one create_order per company at a time picks the next order
