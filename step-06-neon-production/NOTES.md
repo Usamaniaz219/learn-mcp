@@ -79,10 +79,10 @@ npm run dev
 
 ## Practice
 
-(Write your answers here on one line, before opening the answers.)
+My answers: 1 B, 2 C, 3 A, 4 D, 5 B, 6 A, 7 D, 8 C, 9 C, 10 A, 11 A, 12 D, 13 D, 14 B, 15 C. Score 14/15. Missed Q10 (answer B): two different messages ("not found" vs "no access") tell an attacker that another company's order exists, so both cases must return the same "not found" (book 19.10).
 
 ## Reflection
 
-- What I learned:
-- What was hard and how I got past it:
-- What I will learn next on my own:
+- What I learned: how to make an app ready for production by ensuring row-level security, and how to serve more users by reusing connections with Hyperdrive (pooling, with the cache off).
+- What was hard and how I got past it: keeping row-level security complete, because there are other side doors where data can still leak, like logs.
+- What I will learn next on my own: more features, like multi-tenancy for many companies in one shared database.
