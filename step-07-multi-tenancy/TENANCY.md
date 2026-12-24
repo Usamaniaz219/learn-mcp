@@ -1,0 +1,140 @@
+# Tenancy: how this server keeps companies apart
+
+A **tenant** is one customer company. This server serves many tenants from one deployment. This file records how their data is kept apart, why we chose it, and every place in the code where a company's data is touched.
+
+**Status (24 Dec 2026):** this is the decision and the plan. The sections marked *Plan* are not built yet. Section 7 is filled in when the cross-tenant tests have run.
+
+## 1. The decision
+
+| Kind of customer | Tier | Where the data lives |
+| --- | --- | --- |
+| Most companies (small distributors) | `shared` | Shared tables in one Neon database. Every row has an `org_id`, and row-level security shows each company only its own rows. |
+| A company whose contract demands its own database (Stockroom's large retailer) | `enterprise` | Its own Neon project, holding one database, reached through its own Hyperdrive config. |
+
+Both tiers run the **same code and the same numbered migrations**. No tool knows which tier it is using.
+
+**When does a company move to `enterprise`?** Only for a reason we can write down:
+
+- its contract or a law says its data must be separate, or must stay in one country
+- it is so busy that it would slow the other companies down
+- it needs its own backup and restore schedule
+
+Everyone else starts, and stays, on `shared`.
+
+## 2. The three models compared
+
+| | Shared tables + row-level security | One schema per company | One database (or Neon project) per company |
+| --- | --- | --- | --- |
+| **In plain words** | Lockers in one hall | A private room in one building | A separate building |
+| **What keeps companies apart** | A policy inside Postgres checks every row | The connection must point at the right schema | The connection must open the right database |
+| **If a query forgets its company filter** | Still safe: the policy hides other companies' rows | Reads whichever schema the connection points at | Reads whichever database was opened: only one company is in it |
+| **Cost of one more company** | A few rows | A full set of tables | A whole database. On Neon an idle one costs little, but each is one more thing to run |
+| **Migrations** | Run once | Run once per company (800 companies = 800 runs) | Run once per database |
+| **Noisy neighbours** | Possible: everyone shares the same computing power | Possible: same reason | None between Neon projects: each has its own compute |
+| **Backup and restore of one company** | Hard: a restore brings back everyone, so one company's rows must be picked out | Possible with an export of one schema, but point-in-time restore covers the whole database | Easy: restore that project alone |
+| **Compliance** | Enough for many customers, but not for "our data must be separate" | Harder to explain to an auditor, because it is still one database | Strongest: separate storage, and a region chosen for that customer |
+| **Limits that matter** | One company's heavy queries affect others | Thousands of schemas make Postgres's own catalog large and slow | 100 projects on Neon's Free plan, and 10 Hyperdrive configs on Workers Free |
+
+Plan limits were checked on 24 December 2026: [Neon plans](https://neon.com/docs/introduction/plans), [Hyperdrive limits](https://developers.cloudflare.com/hyperdrive/platform/limits/).
+
+## 3. Why this choice
+
+- **Shared tables for most.** A new small company costs a few rows and no setup. One migration updates everyone. The database itself refuses other companies' rows, so one forgotten `WHERE` is not a leak.
+- **An own database for `enterprise`.** The retailer's contract asks for separate data. Row-level security is strong, but it can't meet a rule that says "a separate database".
+- **Not one schema per company.** It costs as many migration runs as separate databases, but still shares one compute and one backup.
+- **Not a database for everyone.** With 200 small shops we would run every migration 201 times. We would also run out of the 10 Hyperdrive configs the free plan allows after about ten companies.
+
+**Where Neon's advice differs.** [Neon's multitenancy guide](https://neon.com/docs/guides/multitenancy) prefers one project per customer where possible, and calls shared tables a reasonable place to start. We start with shared tables because our customers are many and small, and we use Neon's preferred model for the customer who needs it.
+
+**What we accept.**
+
+- On the shared tier, one very busy company can slow the others. Today a 3-second limit on each query contains part of this. Per-company limits are not built in this step.
+- Restoring one shared company to an earlier time is manual work.
+
+## 4. Where the company comes from
+
+The company comes **only from the verified token**. The user picks it when they connect, and the token speaks for that one company for its whole life. To work in another company, the user reconnects.
+
+It never comes from a tool's input, a header, the web address, or anything the model writes. No tool accepts an `org_id` or a `user_id`.
+
+On **every request** the server also looks in its own database for three things that can change after the token was made:
+
+| Checked every time | Why |
+| --- | --- |
+| Is this user still a member? | A removed person is refused on their next call, even if their token has not run out |
+| What is their role now? | A demoted admin loses admin tools on their next call |
+| What is this company's tier? | The router needs it to pick the database |
+
+These checks never use Workers KV. A KV change can take 60 seconds or more to be seen everywhere ([How KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)), which is fine for a currency setting and not fine for "was this person removed?".
+
+## 5. Plan: how a request finds its data
+
+```mermaid
+flowchart LR
+  T[Verified token: user + company] --> M[Tenant module: still a member? role? tier?]
+  M -->|no| X[403, nothing is read]
+  M -->|yes| C[Tenant context]
+  C --> R[Tenant router]
+  R -->|shared| S[(Shared Neon database, row-level security)]
+  R -->|enterprise| E[(The company's own Neon database, row-level security)]
+```
+
+1. **Tenant context (prompt 3).** One module builds `{ orgId, userId, role, tier }` once per request and hands it to every tool. It replaces today's `src/caller.ts`, which already does the first three.
+2. **`tenants` table (prompt 4).** Columns: `org_id`, `tier`, and the name of the database binding. It lives in the D1 sign-in database, beside the companies and members. The router must read it *before* it knows which Neon database to open, and an enterprise company should not depend on the shared database. It holds no sales data.
+3. **Tenant router (prompt 4).** The one place that turns a context into a database connection. It fails closed: a company with no `tenants` row, or with a binding name the server doesn't know, is refused. It is never sent to the shared database as a fallback.
+4. **Row-level security on both tiers.** The enterprise database keeps `org_id` and the same policies. If the router ever opened the wrong database, the policies would still show no other company's rows.
+5. **Migrations.** One script applies the same numbered files to every tenant database, so none falls behind.
+
+## 6. Every place that touches company data
+
+### Tools
+
+"Today" describes the code copied from step 6.
+
+| Tool | Data it touches | Today | Plan |
+| --- | --- | --- | --- |
+| `describe_schema` | Table design only, no rows | Runs inside `forTenant` | Takes the tenant context and goes through the router |
+| `answer_business_question` | Sales rows | `forTenant` + `org_id` in the query | Same |
+| `compare_designs` | The company's sales rows, and the sample spreadsheet | `forTenant` + `org_id` in the query. The spreadsheet is demo data, the same for everyone | Same |
+| `list_orders` | Order rows | `forTenant` + `org_id` in the query. The next-page cursor holds a date and an order number, but no company | Same, and the cursor also carries the company and user, and is refused if either differs |
+| `get_sales_summary` | Totals of sales rows | `forTenant` + `org_id` in the query | Same |
+| `create_order` | **Writes** orders | `forTenant` + `org_id` in every statement | Same. A row for another company is refused by the policy |
+| `list_company_members` (admin) | Names and emails, in D1 | Filter on `organizationId` from the token. D1 has no row-level security, so this filter is the only guard | Takes the tenant context. Cross-tenant tests cover it |
+| `list_my_companies` (new, prompt 5) | The user's own memberships, in D1 | Not built | Filter on the `userId` from the token |
+| `get_company_settings`, `update_company_settings` (new, prompt 5) | The settings row in Neon, and its copy in KV | Not built | Router + row-level security. KV key from `tenantKey(ctx, "settings")`. The update is admin only and clears the copy |
+| `invite_member`, `remove_member` (new, prompt 5) | Invitations and members, in D1 | Not built | Admin only. The company always comes from the context |
+
+### Resources and prompts
+
+This server has none today: the notes resources and the prompt were removed in step 5. Any added later must be built from the same tenant context, and any URI that names an item must answer the same "not found" for another company's item as for one that doesn't exist.
+
+### Everything else
+
+| Place | Today | Plan |
+| --- | --- | --- |
+| **Workers KV** | Not used in this step yet | Settings copies only. Every key starts with the company: `org:<orgId>:settings` |
+| **D1 sign-in database** | Users, companies, members and tokens. No row-level security | Every query filters on the context's company or user. The `tenants` table is added |
+| **Choosing the company at sign-in** | Uses the active company, or else the user's first one. There is no picker page | A picker page that lists only the user's own companies, checked again when the token is made |
+| **Better Auth's own web routes** (`/api/auth/organization/...`) | Open to a signed-in browser session, with the plugin's own role checks | Reviewed in prompt 5, so that they can't go around our rules |
+| **Logs** | On a database failure: the company ID and an error code. Never rows, SQL or passwords | One line per tool call: company, user, tool, outcome, time, request ID, and which database binding was used. Never the token, the input or the result |
+| **Error messages** | "Not found" never says whether another company has the item | Same rule for every new tool |
+| **Memory between requests** | None: a new MCP server is built for each request | Same. No company or user is ever kept in a module-level variable |
+| **Hyperdrive** | One config, query caching off | One config per tenant database, caching off in each |
+| **Scripts on our computer** (migrate, seed) | Run as the database owner. The seed script sets the company first | The migration script covers every tenant database |
+
+### Helpers for later steps (prompt 3)
+
+| Helper | What it gives | First used |
+| --- | --- | --- |
+| `tenantKey(ctx, ...parts)` | A KV key that starts with the company | This step |
+| `tenantObjectName(ctx)` | A Durable Object name that starts with the company | Step 11 |
+| `TenantEnvelope` = `{ orgId, userId, requestId }` | The label on every background message, Workflow run, task and event. The code that handles it checks membership and role again | Step 12 |
+
+## 7. Test results
+
+*Filled in by prompt 7, after the cross-tenant suite in `test/tenancy/` has run.*
+
+## 8. Known limits
+
+- **Invitations need a verified email, and this server sends no email.** An invitation may only be accepted by a signed-in user whose verified email matches it. With email-and-password sign-up nothing verifies the address yet, so prompt 5 must say exactly how an address becomes verified.
+- **Closing a company** means stopping its sign-ins, then deleting its data in every store: the sales rows (or the whole enterprise database), the settings, its KV keys, and its members and tokens in D1. No tool does this in this step. It is a job for Stockroom's own staff.
