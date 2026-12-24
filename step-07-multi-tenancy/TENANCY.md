@@ -2,7 +2,7 @@
 
 A **tenant** is one customer company. This server serves many tenants from one deployment. This file records how their data is kept apart, why we chose it, and every place in the code where a company's data is touched.
 
-**Status (24 Dec 2026):** the decision is made, and the tenant context (section 5, point 1) is built and tested. The rest of sections 5 and 6 is still the plan. Section 7 is filled in when the cross-tenant tests have run.
+**Status (24 Dec 2026):** the decision is made, and section 5 is built and tested: the tenant context, the companies list, the router and one migration command for every database. The parts of section 6 marked "Not built" are still the plan. Section 7 is filled in when the cross-tenant tests have run.
 
 ## 1. The decision
 
@@ -67,7 +67,7 @@ On **every request** the server also looks in its own database for three things 
 
 These checks never use Workers KV. A KV change can take 60 seconds or more to be seen everywhere ([How KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)), which is fine for a currency setting and not fine for "was this person removed?".
 
-## 5. Plan: how a request finds its data
+## 5. How a request finds its data
 
 ```mermaid
 flowchart LR
@@ -79,24 +79,33 @@ flowchart LR
   R -->|enterprise| E[(The company's own Neon database, row-level security)]
 ```
 
-1. **Tenant context (prompt 3, built).** `src/tenant.ts` builds `{ orgId, userId, role, tier }` once per request and hands it to every tool. Until the `tenants` table exists, every company's tier is `shared`.
-2. **`tenants` table (prompt 4).** Columns: `org_id`, `tier`, and the name of the database binding. It lives in the D1 sign-in database, beside the companies and members. The router must read it *before* it knows which Neon database to open, and an enterprise company should not depend on the shared database. It holds no sales data.
-3. **Tenant router (prompt 4).** The one place that turns a context into a database connection. It fails closed: a company with no `tenants` row, or with a binding name the server doesn't know, is refused. It is never sent to the shared database as a fallback.
+1. **Tenant context (prompt 3).** `src/tenant.ts` builds `{ orgId, userId, role, tier }` once per request, plus the database's name, and hands it to every tool. Tools use only the first three. A test fails if a tool's code ever mentions the tier or a database.
+2. **`tenants` table (prompt 4, `migrations/0002_tenants.sql`).** Columns: `org_id`, `tier`, and the name of the database binding. A new company gets its row, as `shared`, when it is created. The table itself refuses an enterprise company in the shared database, and a second company in a dedicated one. It lives in the D1 sign-in database, beside the companies and members. The router must read it *before* it knows which Neon database to open, and an enterprise company should not depend on the shared database. It holds no sales data.
+3. **Tenant router (prompt 4, `src/router.ts`).** The one place that turns a context into a database connection. It fails closed: a company with no `tenants` row, or with a binding name the server doesn't know, is refused. It is never sent to the shared database as a fallback.
 4. **Row-level security on both tiers.** The enterprise database keeps `org_id` and the same policies. If the router ever opened the wrong database, the policies would still show no other company's rows.
-5. **Migrations.** One script applies the same numbered files to every tenant database, so none falls behind.
+5. **Migrations (prompt 4).** `npm run db:migrate:all` applies the same numbered files to every tenant database, so none falls behind. It changes nothing if a connection string is missing, or if two of them point at the same database. The router and this command read one list, `src/tenant-databases.ts`.
+
+**Giving a company its own database.** Stockroom's staff do this by hand:
+
+1. Create the company's Neon project, and add it to `src/tenant-databases.ts` and `cloudflare.config.ts`.
+2. Run `npm run db:migrate:all`, then create its Hyperdrive config with its own password.
+3. Copy the company's rows into the new database, if it already has some in the shared one. No script does this yet.
+4. Change its row: `update tenants set tier = 'enterprise', db_binding = 'HYPERDRIVE_RETAILER' where org_id = '...'`. The next request goes to the new database.
+
+The migrations also put the made-up `demo-company` sample rows in every database, the dedicated one included. They hold no real customer's data, and row-level security hides them.
 
 ## 6. Every place that touches company data
 
 ### Tools
 
-"Today" describes the code after prompt 3. Every tool receives the tenant context, and refuses any input field it doesn't know, such as `org_id`.
+"Today" describes the code after prompt 4. Every tool receives the tenant context, and refuses any input field it doesn't know, such as `org_id`.
 
 | Tool | Data it touches | Today | Plan |
 | --- | --- | --- | --- |
-| `describe_schema` | Table design only, no rows | Runs inside `forTenant` | Goes through the router |
+| `describe_schema` | Table design only, no rows | Runs inside `forTenant`, which goes through the router | Same |
 | `answer_business_question` | Sales rows | `forTenant` + `org_id` in the query | Same |
 | `compare_designs` | The company's sales rows, and the sample spreadsheet | `forTenant` + `org_id` in the query. The spreadsheet is demo data, the same for everyone | Same |
-| `list_orders` | Order rows | `forTenant` + `org_id` in the query. The next-page cursor carries the company and user, and is refused for anyone else (built in prompt 3) | Goes through the router |
+| `list_orders` | Order rows | `forTenant` + `org_id` in the query. The next-page cursor carries the company and user, and is refused for anyone else | Same |
 | `get_sales_summary` | Totals of sales rows | `forTenant` + `org_id` in the query | Same |
 | `create_order` | **Writes** orders | `forTenant` + `org_id` in every statement | Same. A row for another company is refused by the policy |
 | `list_company_members` (admin) | Names and emails, in D1 | Filter on `organizationId` from the token. D1 has no row-level security, so this filter is the only guard | Cross-tenant tests cover it |
@@ -113,14 +122,14 @@ This server has none today: the notes resources and the prompt were removed in s
 | Place | Today | Plan |
 | --- | --- | --- |
 | **Workers KV** | Not used in this step yet | Settings copies only. Every key starts with the company: `org:<orgId>:settings` |
-| **D1 sign-in database** | Users, companies, members and tokens. No row-level security | Every query filters on the context's company or user. The `tenants` table is added |
+| **D1 sign-in database** | Users, companies, members, tokens and the `tenants` table. No row-level security | Every query filters on the context's company or user |
 | **Choosing the company at sign-in** | Built in prompt 3: someone in several companies picks one on `/choose-company` every time they connect. The page lists only their own companies, and membership is checked again whenever a token is made or refreshed | Test it on the deployed server (prompt 8) |
 | **Better Auth's own web routes** (`/api/auth/organization/...`) | Open to a signed-in browser session, with the plugin's own role checks | Reviewed in prompt 5, so that they can't go around our rules |
-| **Logs** | On a database failure: the company ID and an error code. Never rows, SQL or passwords | One line per tool call: company, user, tool, outcome, time, request ID, and which database binding was used. Never the token, the input or the result |
+| **Logs** | One line per tool call (`src/tool-log.ts`): company, user, tool, outcome, time, request ID, and which database binding was used. Never the token, the input or the result. On a database failure, also the binding and an error code. Input refused before the tool runs is not logged | Same |
 | **Error messages** | "Not found" never says whether another company has the item | Same rule for every new tool |
 | **Memory between requests** | None: a new MCP server is built for each request | Same. No company or user is ever kept in a module-level variable |
-| **Hyperdrive** | One config, query caching off | One config per tenant database, caching off in each |
-| **Scripts on our computer** (migrate, seed) | Run as the database owner. The seed script sets the company first | The migration script covers every tenant database |
+| **Hyperdrive** | One config per tenant database, query caching off in each, and a different password for each | Same |
+| **Scripts on our computer** (migrate, seed) | Run as the database owner. The seed script sets the company first. `db:migrate:all` covers every tenant database | Same |
 
 ### Helpers for later steps (built in prompt 3, in `src/tenant.ts`)
 

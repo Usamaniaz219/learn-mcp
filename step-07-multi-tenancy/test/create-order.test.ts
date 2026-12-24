@@ -146,7 +146,7 @@ describe("forTenant", () => {
   it("undoes everything when the work fails half-way", async () => {
     const before = await orderCount();
     await expect(
-      forTenant(env, { orgId: seededOrg, tier: "shared" }, async (db) => {
+      forTenant(env, { orgId: seededOrg, tier: "shared", database: "HYPERDRIVE" }, async (db) => {
         await db.query(
           `insert into orders (org_id, order_id, customer_id, ordered_at)
            select $1, 999999, customer_id, current_date from customers where org_id = $1 limit 1`,

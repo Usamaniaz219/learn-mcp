@@ -13,12 +13,15 @@ BETTER_AUTH_SECRET=replace-with-a-long-random-value
 #   DATABASE_URL       the step-07-dev branch: `npm run db:migrate`, `db:seed`
 #   TEST_DATABASE_URL  the test branch, which the tests WIPE and rebuild on
 #                      every run, so never point it at step-07-dev or step-07
-#   PRODUCTION_DATABASE_URL  the step-07 branch: `npm run db:migrate:production`
-#                      and `db:role-password:production`. Add it only while you
-#                      need it, then delete the line.
+#   PRODUCTION_DATABASE_URL  the step-07 branch, the shared database:
+#                      `npm run db:migrate:all`, `db:role-password:production`
+#   RETAILER_DATABASE_URL    the big retailer's own Neon project:
+#                      `npm run db:migrate:all`, `db:role-password:retailer`
+#                      Add these two only while you need them, then delete them.
 DATABASE_URL=postgresql://neondb_owner:password@ep-dev-branch.neon.tech/neondb?sslmode=require
 TEST_DATABASE_URL=postgresql://neondb_owner:password@ep-test-branch.neon.tech/neondb?sslmode=require
 # PRODUCTION_DATABASE_URL=postgresql://neondb_owner:password@ep-step-07-branch.neon.tech/neondb?sslmode=require
+# RETAILER_DATABASE_URL=postgresql://neondb_owner:password@ep-retailer-project.neon.tech/neondb?sslmode=require
 
 # The step-07-dev branch as the server's role, stockroom_app, for `npm run dev`
 # (the HYPERDRIVE binding's local connection string). Don't type it:

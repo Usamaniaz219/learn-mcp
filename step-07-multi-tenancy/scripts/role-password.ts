@@ -11,6 +11,11 @@
 //        (git-ignored), the request for `npx cf hyperdrive create`, with
 //        caching off. `npm run hyperdrive:create` uses it, then deletes it.
 //
+//   npm run db:role-password:retailer
+//     -> the same, for the enterprise company's own Neon project
+//        (RETAILER_DATABASE_URL). Each project has its own stockroom_app role
+//        with its own password, so one leaked password opens one database.
+//
 // Run migration 005 on the branch first (it creates the role).
 // Each run makes a NEW password, so run it again if you lose one.
 import { randomBytes } from "node:crypto";
@@ -18,8 +23,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import pg from "pg";
 
 const ROLE = "stockroom_app";
-const production = process.argv[2] === "production";
-const varName = production ? "PRODUCTION_DATABASE_URL" : "DATABASE_URL";
+// The deployed databases: which .dev.vars line, and the Hyperdrive config's name.
+const DEPLOYED: Record<string, { varName: string; hyperdrive: string }> = {
+  production: { varName: "PRODUCTION_DATABASE_URL", hyperdrive: "learn-mcp-step-07" },
+  retailer: { varName: "RETAILER_DATABASE_URL", hyperdrive: "learn-mcp-step-07-retailer" },
+};
+const target = process.argv[2];
+const deployed = target ? DEPLOYED[target] : undefined;
+if (target && !deployed) {
+  console.error(`Unknown database "${target}". Use one of: ${Object.keys(DEPLOYED).join(", ")}.`);
+  process.exit(1);
+}
+const varName = deployed?.varName ?? "DATABASE_URL";
 
 const ownerUrl = process.env[varName];
 if (!ownerUrl) {
@@ -55,9 +70,9 @@ appUrl.username = ROLE;
 appUrl.password = password;
 const host = appUrl.hostname.split(".")[0];
 
-if (production) {
+if (deployed) {
   const request = {
-    name: "learn-mcp-step-07",
+    name: deployed.hyperdrive,
     origin: {
       scheme: "postgres",
       host: appUrl.hostname,

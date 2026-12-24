@@ -56,7 +56,7 @@ beforeAll(async () => {
 // back, so attempted writes leave nothing behind. Raw errors come through,
 // so a test can see WHY something was refused.
 async function rawAs<T>(orgId: string | null, work: (db: Client) => Promise<T>): Promise<T> {
-  return withDb(env, async (db) => {
+  return withDb(env, "HYPERDRIVE", async (db) => {
     await db.query("begin");
     try {
       if (orgId) await db.query("select set_config('app.tenant_id', $1, true)", [orgId]);
@@ -110,12 +110,12 @@ async function writesLetThrough(): Promise<string[]> {
 async function listOrdersAsTool(sql: string, run: "forTenant" | "outside forTenant") {
   const params = [orgA, null, null, null, null, null, null, 500];
   const query = (db: Client) => db.query<{ customer: string }>(sql, params).then((r) => r.rows);
-  return run === "forTenant" ? forTenant(env, { orgId: orgA, tier: "shared" }, query) : withDb(env, query);
+  return run === "forTenant" ? forTenant(env, { orgId: orgA, tier: "shared", database: "HYPERDRIVE" }, query) : withDb(env, "HYPERDRIVE", query);
 }
 
 describe("1. the guards are in place", () => {
   it("every sales table has row-level security enabled AND forced", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await withDb(env, "HYPERDRIVE", async (db) =>
       (await db.query(
         "select relname, relrowsecurity, relforcerowsecurity from pg_class where relname = any($1) and relnamespace = 'public'::regnamespace order by relname",
         [TABLES],
@@ -126,7 +126,7 @@ describe("1. the guards are in place", () => {
   });
 
   it("every sales table has the tenant policy, for all commands and all roles, with USING and WITH CHECK", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await withDb(env, "HYPERDRIVE", async (db) =>
       (await db.query(
         "select tablename, cmd, roles, qual, with_check from pg_policies where schemaname = 'public' order by tablename",
       )).rows,
@@ -141,7 +141,7 @@ describe("1. the guards are in place", () => {
   });
 
   it("the Worker's role can't run any SECURITY DEFINER function (it would skip the policies)", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await withDb(env, "HYPERDRIVE", async (db) =>
       (await db.query(
         `select n.nspname || '.' || p.proname as fn
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -154,7 +154,7 @@ describe("1. the guards are in place", () => {
   });
 
   it("the Worker's role can't read any view that isn't security_invoker, or any materialized view", async () => {
-    const rows = await withDb(env, async (db) =>
+    const rows = await withDb(env, "HYPERDRIVE", async (db) =>
       (await db.query(
         `select c.relname, c.relkind
            from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -172,7 +172,7 @@ describe("1. the guards are in place", () => {
       (await db.query("select current_user as name, rolsuper from pg_roles where rolname = current_user")).rows[0],
     );
     for (const role of ["stockroom_app", ...(owner.rolsuper ? [] : [owner.name])]) {
-      const rows = await withDb(env, async (db) =>
+      const rows = await withDb(env, "HYPERDRIVE", async (db) =>
         (await db.query(
           "select t from unnest($1::text[]) t where has_table_privilege($2, 'public.' || t, 'truncate')",
           [TABLES, role],
@@ -186,7 +186,7 @@ describe("1. the guards are in place", () => {
 describe("2. reads", () => {
   it("as A, every table shows rows, and only A's", async () => {
     for (const table of TABLES) {
-      const r = await forTenant(env, { orgId: orgA, tier: "shared" }, async (db) =>
+      const r = await forTenant(env, { orgId: orgA, tier: "shared", database: "HYPERDRIVE" }, async (db) =>
         (await db.query(`select count(*)::int as total, count(*) filter (where org_id <> $1)::int as others from ${table}`, [orgA])).rows[0],
       );
       expect(r.total, table).toBeGreaterThan(0);
@@ -196,7 +196,7 @@ describe("2. reads", () => {
 
   it("with no company set, every table shows NOTHING (fails closed)", async () => {
     for (const table of TABLES) {
-      const n = await withDb(env, async (db) => (await db.query(`select count(*)::int as n from ${table}`)).rows[0].n);
+      const n = await withDb(env, "HYPERDRIVE", async (db) => (await db.query(`select count(*)::int as n from ${table}`)).rows[0].n);
       expect(n, table).toBe(0);
     }
   });
@@ -227,7 +227,7 @@ describe("3. writes", () => {
 
 describe("4. one shared connection", () => {
   it("100 transactions, A then B, on ONE connection: each sees only its own rows, and nothing in between", async () => {
-    await withDb(env, async (db) => {
+    await withDb(env, "HYPERDRIVE", async (db) => {
       for (let i = 0; i < 100; i++) {
         const org = i % 2 === 0 ? orgA : orgB;
         // One round trip per transaction: the statements go together, so
@@ -383,7 +383,7 @@ describe("7. the query check: every fixed query filters on the company by itself
     queries.push(["list_orders", LIST_ORDERS_SQL, [orgA, null, null, null, null, null, null, 500]]);
 
     for (const [name, sql, values] of queries) {
-      const underRls = await forTenant(env, { orgId: orgA, tier: "shared" }, async (db) => (await db.query(sql, values)).rows);
+      const underRls = await forTenant(env, { orgId: orgA, tier: "shared", database: "HYPERDRIVE" }, async (db) => (await db.query(sql, values)).rows);
       const bypassing = await asOwner(async (db) => (await db.query(sql, values)).rows);
       expect(bypassing, name).toEqual(underRls);
     }

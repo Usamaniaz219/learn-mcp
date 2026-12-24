@@ -42,14 +42,19 @@ const getGuardedMcp = () =>
     async (request, claims) => {
       // Who is asking, for which company, with which role: looked up again on
       // every request (src/tenant.ts).
-      const tenant = await resolveTenant(getAuth(), claims);
-      if (!tenant) {
-        // Signed in, but not (or no longer) a member of the token's company.
-        return Response.json(
-          { jsonrpc: "2.0", id: null, error: { code: -32003, message: "Forbidden: you are not a member of this company." } },
-          { status: 403 },
-        );
+      const resolved = await resolveTenant(env.AUTH_DB, claims);
+      if ("refused" in resolved) {
+        // Signed in, but not (or no longer) a member of the token's company,
+        // or the company has no database we know. The second is our mistake to
+        // fix, so it is logged as an error.
+        if (resolved.refused === "no_database") console.error("company has no known database", { org: resolved.orgId });
+        const message =
+          resolved.refused === "no_database"
+            ? "Forbidden: this company isn't set up on this server yet. Contact Stockroom support."
+            : "Forbidden: you are not a member of this company.";
+        return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32003, message } }, { status: 403 });
       }
+      const { tenant } = resolved;
       return mcpHandler.fetch(request, {
         authInfo: {
           token: request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "",

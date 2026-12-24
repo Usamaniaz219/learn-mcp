@@ -48,7 +48,20 @@ export function createAuth(env: AuthEnv) {
       // Companies (tenants), members and roles. Whoever creates a company is
       // its "admin" (the plugin's default would be "owner"); others join as
       // "member".
-      organization({ creatorRole: "admin" }),
+      organization({
+        creatorRole: "admin",
+        organizationHooks: {
+          // Every new company joins the companies list (migrations/0002) as a
+          // shared customer. Only Stockroom's staff move one to its own
+          // database. If this insert ever failed, the company would have no
+          // row, and the router would refuse it instead of guessing.
+          afterCreateOrganization: async ({ organization }) => {
+            await env.AUTH_DB.prepare(`insert into "tenants" ("org_id", "tier", "db_binding") values (?, 'shared', 'HYPERDRIVE')`)
+              .bind(organization.id)
+              .run();
+          },
+        },
+      }),
       // Makes Better Auth the OAuth server for MCP. `resource` is the address
       // of our /mcp: every token gets it as its audience (`aud`), so a token
       // made for another server is refused. It also serves the signposts at

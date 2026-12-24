@@ -41,6 +41,7 @@ import {
   type OrderRow,
 } from "./reports";
 import type { TenantContext } from "./tenant";
+import { logToolCalls } from "./tool-log";
 
 // A result row: column name -> a text, number or empty value.
 const rowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
@@ -77,6 +78,8 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     name: "learn-mcp-step-07",
     version: "1.0.0",
   });
+  // Must come before the first registerTool: it adds one log line per call.
+  logToolCalls(server, tenant, crypto.randomUUID());
 
   // ---- describe_schema ----------------------------------------------------
   server.registerTool(

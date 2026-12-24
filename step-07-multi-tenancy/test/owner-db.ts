@@ -11,8 +11,12 @@
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
 
-export async function asOwner<T>(work: (db: Client) => Promise<T>): Promise<T> {
-  const db = new Client({ connectionString: env.TEST_OWNER_HYPERDRIVE.connectionString });
+export const asOwner = <T>(work: (db: Client) => Promise<T>) => ownerOf(env.TEST_OWNER_HYPERDRIVE, work);
+// The same, in the enterprise company's own test database.
+export const asRetailerOwner = <T>(work: (db: Client) => Promise<T>) => ownerOf(env.TEST_RETAILER_OWNER_HYPERDRIVE, work);
+
+async function ownerOf<T>(database: Hyperdrive, work: (db: Client) => Promise<T>): Promise<T> {
+  const db = new Client({ connectionString: database.connectionString });
   db.on("error", (err) => console.error("Postgres connection error:", err.message));
   await db.connect();
   try {

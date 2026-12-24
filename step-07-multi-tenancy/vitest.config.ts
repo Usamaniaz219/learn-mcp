@@ -32,6 +32,16 @@ export default defineConfig(async () => {
   appUrl.username = "stockroom_app";
   appUrl.password = appPassword;
 
+  // A second, separate database for the enterprise company's tests. It sits on
+  // the same Neon test branch under its own name, and global-setup.ts creates it.
+  const inRetailerDb = (url: string | URL) => {
+    const other = new URL(url);
+    other.pathname = "/stockroom_test_retailer";
+    return other.toString();
+  };
+  const retailerOwnerUrl = inRetailerDb(testUrl);
+  process.env.TEST_RETAILER_DATABASE_URL = retailerOwnerUrl;
+
   return {
     plugins: [
       cloudflareTest({
@@ -41,9 +51,11 @@ export default defineConfig(async () => {
           // cloudflare.config.ts (the dev branch) with the test branch.
           hyperdrives: {
             HYPERDRIVE: appUrl.toString(),
+            HYPERDRIVE_RETAILER: inRetailerDb(appUrl),
             // The test branch as its owner, through the same local Hyperdrive
             // path, because workerd can't open Neon's TLS directly (test/owner-db.ts).
             TEST_OWNER_HYPERDRIVE: testUrl,
+            TEST_RETAILER_OWNER_HYPERDRIVE: retailerOwnerUrl,
           },
           bindings: {
             // A longer query limit for the tests only (src/db.ts); the
@@ -74,6 +86,9 @@ export default defineConfig(async () => {
       // matrix's setup (two companies of sample data) also needs the longer
       // hook limit above.
       fileParallelism: false,
+      // Hides the one-line-per-tool-call log (src/tool-log.ts), which would
+      // bury the results. test/router.test.ts checks those lines itself.
+      onConsoleLog: (log) => !log.includes("event: 'tool_call'"),
     },
   };
 });

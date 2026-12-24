@@ -4,6 +4,7 @@ declare namespace Cloudflare {
     TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
     // The test branch as its owner (test/owner-db.ts). Tests only.
     TEST_OWNER_HYPERDRIVE: Hyperdrive;
+    TEST_RETAILER_OWNER_HYPERDRIVE: Hyperdrive;
   }
 }
 

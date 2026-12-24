@@ -1,9 +1,9 @@
 // npm run hyperdrive:create
 //
 // Creates this step's Hyperdrive config from hyperdrive.json (written by
-// `npm run db:role-password:production`), then deletes the file, because it
+// `npm run db:role-password:production` or `:retailer`), then deletes the file, because it
 // holds the stockroom_app password. Copy the "id" it prints into
-// HYPERDRIVE_ID in cloudflare.config.ts.
+// HYPERDRIVE_ID or HYPERDRIVE_RETAILER_ID in cloudflare.config.ts.
 //
 // Why a script and not `npx cf hyperdrive create --body (Get-Content ...)`:
 // Windows PowerShell mangles the double quotes inside JSON when it passes them
@@ -16,10 +16,12 @@ import { dirname, join } from "node:path";
 
 const FILE = "hyperdrive.json";
 if (!existsSync(FILE)) {
-  console.error(`${FILE} not found. Run \`npm run db:role-password:production\` first.`);
+  console.error(`${FILE} not found. Run \`npm run db:role-password:production\` or \`npm run db:role-password:retailer\` first.`);
   process.exit(1);
 }
 const body = readFileSync(FILE, "utf8");
+const name = JSON.parse(body).name;
+const constant = name === "learn-mcp-step-07-retailer" ? "HYPERDRIVE_RETAILER_ID" : "HYPERDRIVE_ID";
 if (JSON.parse(body).caching?.disabled !== true) {
   console.error(`${FILE} must turn query caching off ("caching": { "disabled": true }).`);
   process.exit(1);
@@ -36,4 +38,4 @@ try {
   process.exit(1);
 }
 rmSync(FILE);
-console.log(`Deleted ${FILE}. Copy the "id" above into HYPERDRIVE_ID in cloudflare.config.ts (or paste it to Claude).`);
+console.log(`Deleted ${FILE}. Copy the "id" above into ${constant} in cloudflare.config.ts (or paste it to Claude).`);

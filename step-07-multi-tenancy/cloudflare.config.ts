@@ -15,6 +15,9 @@ const LOCAL_URL = "http://localhost:5173";
 // isn't a secret: the password lives inside Hyperdrive, not here.
 const HYPERDRIVE_ID = "284270431b8147a780d2fdcf52f6c48b";
 
+// The large retailer's own Hyperdrive config, in front of its own Neon project.
+const HYPERDRIVE_RETAILER_ID = "793b0ae6b4cc47519e8f9ba2db239f33";
+
 // `npm run dev` has no Hyperdrive in between: it connects straight to the
 // dev branch as stockroom_app. That connection string holds a password, so it
 // is read from the git-ignored .dev.vars (HYPERDRIVE_LOCAL_URL, written by
@@ -53,6 +56,14 @@ export default defineConfig(({ mode }) => ({
 			// (see vitest.config.ts).
 			HYPERDRIVE: bindings.hyperdrive({
 				id: HYPERDRIVE_ID,
+				dev: { connectionString: process.env.HYPERDRIVE_LOCAL_URL },
+			}),
+			// A dedicated database for one enterprise company. The names here must
+			// match src/tenant-databases.ts, and the tenants table says which
+			// company uses which. `npm run dev` has no copy of this database, so
+			// there it points at the same dev branch: use made-up companies only.
+			HYPERDRIVE_RETAILER: bindings.hyperdrive({
+				id: HYPERDRIVE_RETAILER_ID,
 				dev: { connectionString: process.env.HYPERDRIVE_LOCAL_URL },
 			}),
 		},
