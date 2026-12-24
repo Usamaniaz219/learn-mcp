@@ -1,7 +1,8 @@
-// The two web pages of the sign-in flow. Better Auth sends the browser here
+// The three web pages of the sign-in flow. Better Auth sends the browser here
 // with the original request as a signed query string (?...&sig=...). Each page
 // passes that whole string back as `oauth_query`, and Better Auth answers with
-// the next address to go to: the consent page, then the app's return address.
+// the next address to go to: the company picker (only for people in several
+// companies), the consent page, then the app's return address.
 // Values from the address bar are shown with textContent, never as HTML.
 
 const STYLE = `
@@ -18,7 +19,7 @@ const page = (title: string, body: string, script: string) => `<!doctype html>
 <title>${title}</title><style>${STYLE}</style></head>
 <body><main>${body}</main><script>${script}</script></body></html>`;
 
-// Shared helper for both pages: POST JSON to Better Auth, then follow its answer.
+// Shared helper for all pages: POST JSON to Better Auth, then follow its answer.
 const POST_AND_FOLLOW = `
   const oauthQuery = location.search.slice(1);
   async function postAndFollow(path, body, errEl) {
@@ -62,6 +63,44 @@ export const signInPage = () =>
        if (signUp) postAndFollow("/sign-up/email", { ...body, name: $("name").value }, $("err"));
        else postAndFollow("/sign-in/email", body, $("err"));
      };`,
+  );
+
+// For someone who belongs to several companies: which one is this connection
+// for? The list comes from the server and holds only their own companies.
+export const chooseCompanyPage = () =>
+  page(
+    "Choose a company · Stockroom",
+    `<h1>Choose a company</h1>
+     <p>You belong to more than one. This connection will work for the one you choose. To use another later, connect again.</p>
+     <div id="list"></div>
+     <div class="err" id="err" role="alert"></div>`,
+    `${POST_AND_FOLLOW}
+     const err = document.getElementById("err");
+     const list = document.getElementById("list");
+     async function choose(id) {
+       // 1. Save the choice in the sign-in session. The server refuses a
+       // company the user isn't in. This call must NOT carry oauth_query:
+       // it renews the session cookie, and with oauth_query Better Auth would
+       // restart the sign-in there and send the user back here, in a loop.
+       const res = await fetch("/api/auth/organization/set-active", {
+         method: "POST", credentials: "include",
+         headers: { "content-type": "application/json" },
+         body: JSON.stringify({ organizationId: id }),
+       });
+       if (!res.ok) { err.textContent = "That company can't be chosen. Reload the page and try again."; return; }
+       // 2. Go on to the consent page.
+       await postAndFollow("/oauth2/continue", { postLogin: true }, err);
+     }
+     (async () => {
+       const res = await fetch("/api/auth/organization/list", { credentials: "include" });
+       if (!res.ok) { err.textContent = "Please start again from your AI app."; return; }
+       for (const company of await res.json()) {
+         const button = document.createElement("button");
+         button.textContent = company.name;
+         button.onclick = () => choose(company.id);
+         list.append(button);
+       }
+     })();`,
   );
 
 export const consentPage = () =>

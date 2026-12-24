@@ -5,8 +5,8 @@ import { createMcpHandler } from "agents/mcp/server";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createServer } from "./server";
 import { createAuth } from "./auth";
-import { callerFrom, resolveCaller } from "./caller";
-import { consentPage, signInPage } from "./pages";
+import { chooseCompanyPage, consentPage, signInPage } from "./pages";
+import { resolveTenant, tenantFrom } from "./tenant";
 
 // The handler is built ONCE per running copy of the Worker (not per request),
 // because it owns the notification "bus": a client that opens a
@@ -19,8 +19,8 @@ import { consentPage, signInPage } from "./pages";
 // comes from "cloudflare:workers", which gives the bindings without a request.
 // (The ": McpServer" return type lets TypeScript accept the factory using
 // mcpHandler before mcpHandler itself is finished being defined.)
-// The factory now also receives the verified caller (see /mcp below).
-const mcpHandler = createMcpHandler(({ authInfo }): McpServer => createServer(env, mcpHandler.notify, callerFrom(authInfo)), {
+// The factory also receives the verified tenant context (see /mcp below).
+const mcpHandler = createMcpHandler(({ authInfo }): McpServer => createServer(env, mcpHandler.notify, tenantFrom(authInfo)), {
   route: "/mcp",
 });
 
@@ -40,8 +40,10 @@ const getGuardedMcp = () =>
   (guardedMcp ??= requireMcpAuth(
     getAuth(),
     async (request, claims) => {
-      const caller = await resolveCaller(getAuth(), claims);
-      if (!caller) {
+      // Who is asking, for which company, with which role: looked up again on
+      // every request (src/tenant.ts).
+      const tenant = await resolveTenant(getAuth(), claims);
+      if (!tenant) {
         // Signed in, but not (or no longer) a member of the token's company.
         return Response.json(
           { jsonrpc: "2.0", id: null, error: { code: -32003, message: "Forbidden: you are not a member of this company." } },
@@ -54,14 +56,14 @@ const getGuardedMcp = () =>
           clientId: String(claims.client_id ?? claims.azp ?? ""),
           scopes: String(claims.scope ?? "").split(" ").filter(Boolean),
           expiresAt: typeof claims.exp === "number" ? claims.exp : undefined,
-          extra: { caller },
+          extra: { tenant },
         },
       });
     },
     { resource: `${env.BETTER_AUTH_URL}/mcp` },
   ));
 
-// Security headers for the sign-in and consent pages:
+// Security headers for the sign-in, company and consent pages:
 // - frame-ancestors 'none' / X-Frame-Options: no other site may show these
 //   pages inside a frame, so nobody can trick you into clicking "Allow"
 //   on an invisible copy (clickjacking).
@@ -94,8 +96,9 @@ export default {
       return getGuardedMcp()(request);
     }
 
-    // Door 2: the two pages of the sign-in flow.
+    // Door 2: the three pages of the sign-in flow.
     if (url.pathname === "/sign-in") return html(signInPage());
+    if (url.pathname === "/choose-company") return html(chooseCompanyPage());
     if (url.pathname === "/consent") return html(consentPage());
 
     // Doors 3 and 4: Better Auth's own routes (sign-in, oauth2/authorize,

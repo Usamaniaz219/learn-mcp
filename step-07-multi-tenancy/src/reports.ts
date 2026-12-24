@@ -7,6 +7,7 @@
 // Both tools return SMALL results, so they fit in the model's context:
 // list_orders returns one page at a time, get_sales_summary returns totals
 // per group instead of rows.
+import type { TenantContext } from "./tenant";
 
 // ---- list_orders ------------------------------------------------------------
 //
@@ -59,29 +60,38 @@ export interface OrderRow {
 // A cursor is the last row's date and order number, packed into one short
 // string the model passes back unchanged. base64url keeps it opaque, so the
 // model treats it as a token rather than something to edit.
+//
+// It also carries the company and user it was made for, and is refused for
+// anyone else (book 18.12): it marks a place in ONE person's list. It isn't
+// signed, and doesn't need to be: a made-up cursor only moves the starting
+// point, and the query still returns the caller's own company's rows.
 export interface Cursor {
   date: string;
   orderId: number;
 }
 
-export function encodeCursor(row: Pick<OrderRow, "ordered_at" | "order_id">): string {
-  return btoa(JSON.stringify([row.ordered_at, row.order_id])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+type CursorOwner = Pick<TenantContext, "orgId" | "userId">;
+
+export function encodeCursor(owner: CursorOwner, row: Pick<OrderRow, "ordered_at" | "order_id">): string {
+  return btoa(JSON.stringify([owner.orgId, owner.userId, row.ordered_at, row.order_id])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// Returns null for anything that isn't a cursor this server made.
-export function decodeCursor(cursor: string): Cursor | null {
+// Returns null for anything that isn't a cursor made for this same person and company.
+export function decodeCursor(owner: CursorOwner, cursor: string): Cursor | null {
   try {
     const json = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
     const value: unknown = JSON.parse(json);
     if (
       Array.isArray(value) &&
-      value.length === 2 &&
-      typeof value[0] === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(value[0]) &&
-      Number.isInteger(value[1]) &&
-      value[1] > 0
+      value.length === 4 &&
+      value[0] === owner.orgId &&
+      value[1] === owner.userId &&
+      typeof value[2] === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(value[2]) &&
+      Number.isInteger(value[3]) &&
+      value[3] > 0
     ) {
-      return { date: value[0], orderId: value[1] };
+      return { date: value[2], orderId: value[3] };
     }
   } catch {
     // Not base64 or not JSON: fall through.

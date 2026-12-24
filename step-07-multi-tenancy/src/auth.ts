@@ -2,6 +2,7 @@
 // It signs people in, asks them to approve an app, and issues the access
 // tokens that Claude and ChatGPT send to /mcp. Its records live in D1.
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
@@ -9,6 +10,15 @@ import { fetchClientMetadataResource } from "./cimd-fetch";
 
 // Only the three bindings auth needs, so tests and scripts can pass their own.
 export type AuthEnv = Pick<Env, "AUTH_DB" | "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL">;
+
+// The IDs of the companies a user belongs to right now, oldest membership first.
+async function companiesOf(db: D1Database, userId: string): Promise<string[]> {
+  const { results } = await db
+    .prepare(`select "organizationId" as id from "member" where "userId" = ? order by "createdAt"`)
+    .bind(userId)
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
+}
 
 export function createAuth(env: AuthEnv) {
   // This Worker's own address, e.g. https://learn-mcp-step-07.<sub>.workers.dev
@@ -50,33 +60,46 @@ export function createAuth(env: AuthEnv) {
         consentPage: "/consent",
         resource: `${baseURL}/mcp`,
         // Which company is this connection for? Decided ONCE, while the user
-        // connects, and stored with their consent (its "reference id"). Today
-        // everyone has one company, so no picker page is shown
-        // (shouldRedirect: false) and we take the session's active company,
-        // or else the user's first membership.
+        // connects, and stored with their consent (its "reference id").
+        // Someone in one company goes straight on. Someone in several sees
+        // /choose-company EVERY time they connect, because reconnecting is
+        // how they move to another company (no tool can switch it).
         postLogin: {
-          page: "/sign-in",
-          shouldRedirect: () => false,
+          page: "/choose-company",
+          // Better Auth asks this before the consent page. true = show the
+          // picker. It asks again, with isContinuation: true, when the picker
+          // sends the user back; the answer must then be false, or the user
+          // would go round in a loop. isContinuation alone proves nothing (the
+          // browser sends it), so the choice itself is checked too. Everything
+          // is read from D1, never from memory: the next request may run in
+          // another copy of the Worker.
+          shouldRedirect: async ({ user, session, isContinuation }) => {
+            const companies = await companiesOf(env.AUTH_DB, user.id);
+            if (companies.length < 2) return false;
+            return !(isContinuation && companies.includes(String(session.activeOrganizationId)));
+          },
           consentReferenceId: async ({ user, session }): Promise<string> => {
-            if (typeof session.activeOrganizationId === "string" && session.activeOrganizationId) {
-              return session.activeOrganizationId;
+            const companies = await companiesOf(env.AUTH_DB, user.id);
+            if (companies.length === 1) return companies[0]!;
+            const chosen = String(session.activeOrganizationId);
+            // No company, or several and no valid choice: refuse to go on
+            // rather than guess which company a token should speak for.
+            if (!companies.includes(chosen)) {
+              throw new APIError("FORBIDDEN", { message: "Choose one of your companies first, then connect again." });
             }
-            // Read the member table in D1 directly (a plain SQL query).
-            const membership = await env.AUTH_DB.prepare(
-              `select "organizationId" from "member" where "userId" = ? order by "createdAt" limit 1`,
-            )
-              .bind(user.id)
-              .first<{ organizationId: string }>();
-            // Every user should have a company (see the hook below). If not,
-            // refuse to issue a token rather than issue one with no company.
-            if (!membership) throw new Error("This account belongs to no company.");
-            return membership.organizationId;
+            return chosen;
           },
         },
         // Put that company into every access token as the `org` claim. The
         // token is signed, so /mcp can trust it: the company comes from the
-        // verified token, never from a tool argument.
-        customAccessTokenClaims: ({ referenceId }) => (referenceId ? { org: referenceId } : {}),
+        // verified token, never from a tool argument. This also runs when an
+        // app refreshes its token, so a removed member gets no new ones.
+        customAccessTokenClaims: async ({ user, referenceId }) => {
+          if (!user || !referenceId || !(await companiesOf(env.AUTH_DB, user.id)).includes(referenceId)) {
+            throw new APIError("FORBIDDEN", { message: "You are not a member of this company." });
+          }
+          return { org: referenceId };
+        },
       }),
       // Client ID Metadata Documents: an app's ID is a URL to its ID card,
       // fetched with our Workers-safe fetcher. The MCP 2026-07-28 profile

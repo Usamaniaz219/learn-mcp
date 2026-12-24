@@ -2,6 +2,9 @@
 // Never move the McpServer to module level: concurrent requests would then
 // share it (see test/stateless.test.ts).
 //
+// Step 7: the factory receives one tenant context (src/tenant.ts), resolved once
+// per request from the verified token, and hands it to every tool.
+//
 // Step 6: every tool reaches Neon through forTenant (src/db.ts), which sets
 // the caller's company for one transaction, so row-level security (migration
 // 006) shows each company only its own rows.
@@ -15,7 +18,6 @@
 // the model only ever picks from named options.
 import { McpServer, type ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { Caller } from "./caller";
 import { DatabaseError, forTenant } from "./db";
 import { OrderProblem, createOrder } from "./orders";
 import {
@@ -38,6 +40,7 @@ import {
   encodeCursor,
   type OrderRow,
 } from "./reports";
+import type { TenantContext } from "./tenant";
 
 // A result row: column name -> a text, number or empty value.
 const rowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
@@ -66,8 +69,10 @@ function toolError(text: string) {
 
 // notify publishes list-changed notices to clients listening on
 // subscriptions/listen (see src/index.ts). No tool uses it yet.
-// caller is the verified user, company and role for THIS request (src/caller.ts).
-export function createServer(env: Env, _notify: ServerNotifier, caller: Caller): McpServer {
+// tenant is the verified company, user, role and tier for THIS request
+// (src/tenant.ts). No tool takes a company or user ID as input: every input is
+// a strict object, so an extra field such as org_id is refused, not ignored.
+export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantContext): McpServer {
   const server = new McpServer({
     name: "learn-mcp-step-07",
     version: "1.0.0",
@@ -80,7 +85,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       title: "Describe the sales database",
       description:
         "Describe the design of the sales database: its five tables (categories, customers, products, orders, order_items), each table's columns and types, and its keys and rules (primary keys, foreign keys, UNIQUE and CHECK constraints). Use this when the user asks how the data is organised, what a table holds, or how tables link. It returns no data rows; use answer_business_question for numbers.",
-      inputSchema: z.object({}),
+      inputSchema: z.strictObject({}),
       outputSchema: z.object({
         tables: z.array(
           z.object({
@@ -93,7 +98,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       annotations: READ_ONLY,
     },
     async () => {
-      const { columns, constraints } = await forTenant(env, caller.orgId, async (db) => ({
+      const { columns, constraints } = await forTenant(env, tenant, async (db) => ({
         columns: (await db.query(SCHEMA_COLUMNS_SQL, [BUSINESS_TABLES])).rows,
         constraints: (await db.query(SCHEMA_CONSTRAINTS_SQL, [BUSINESS_TABLES])).rows,
       }));
@@ -129,7 +134,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       description:
         "Answer a business question about the signed-in user's company's sales by choosing one of ten named questions. Use it for revenue, best-selling products, best customers, categories, cities, order values, repeat or inactive customers, slow sellers and price changes. Pick the closest question; the server runs fixed, reviewed SQL, so you never write SQL. Questions:\n" +
         QUESTION_NAMES.map((q) => `- ${q}: ${QUESTIONS[q].about}`).join("\n"),
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         question: z.enum(QUESTION_NAMES).describe("Which question to answer."),
         month: z
           .string()
@@ -143,8 +148,8 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async ({ question, month, limit }) => {
       // The company comes from the verified token, never from the model.
-      const query = bind(QUESTIONS[question].sql, { org: caller.orgId, month: month ?? null, limit });
-      const rows = await forTenant(env, caller.orgId, async (db) => (await db.query<Row>(query.text, query.values)).rows);
+      const query = bind(QUESTIONS[question].sql, { org: tenant.orgId, month: month ?? null, limit });
+      const rows = await forTenant(env, tenant, async (db) => (await db.query<Row>(query.text, query.values)).rows);
       const scope = month ? ` in ${month}` : "";
       return {
         content: [
@@ -168,7 +173,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       description:
         "Run the same question against Stockroom's original flat spreadsheet (staging.flat_sales, one row per order line with customer and product details copied onto every row) and against the normalized tables, and report the differences and the anomalies the flat design causes. Use it when the user asks why the database was redesigned, why the old spreadsheet gave a customer two cities, or why its totals differ. Comparisons:\n" +
         COMPARISON_NAMES.map((q) => `- ${q}: ${COMPARISONS[q].about}`).join("\n"),
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         comparison: z.enum(COMPARISON_NAMES).describe("Which question to run on both designs."),
       }),
       outputSchema: z.object({
@@ -181,8 +186,8 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async ({ comparison }) => {
       const c = COMPARISONS[comparison];
-      const normalizedQuery = bind(c.normalized, { org: caller.orgId, month: null, limit: 20 });
-      const { flat, normalized, anomalies } = await forTenant(env, caller.orgId, async (db) => ({
+      const normalizedQuery = bind(c.normalized, { org: tenant.orgId, month: null, limit: 20 });
+      const { flat, normalized, anomalies } = await forTenant(env, tenant, async (db) => ({
         flat: (await db.query<Row>(c.flat)).rows,
         normalized: (await db.query<Row>(normalizedQuery.text, normalizedQuery.values)).rows,
         anomalies: (await db.query<Row>(FLAT_ANOMALIES_SQL)).rows[0]!,
@@ -211,7 +216,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       title: "List orders",
       description:
         "List the signed-in user's company's orders, newest first, one page at a time. Each order shows its number, date, customer, number of lines, units and total in PKR. Filter by a date range, a customer's email or a product name. When the result has a next_cursor, call again with that cursor (and the same filters) for the next page; no next_cursor means this was the last page. Use get_sales_summary for totals instead of paging through everything.",
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         from: isoDate.optional().describe("Optional: only orders on or after this date, YYYY-MM-DD."),
         to: isoDate.optional().describe("Optional: only orders on or before this date, YYYY-MM-DD."),
         customer_email: z.string().trim().email().max(200).optional().describe("Optional: only this customer's orders, by email."),
@@ -237,14 +242,14 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async ({ from, to, customer_email, product_name, limit, cursor }) => {
       if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
-      const after = cursor ? decodeCursor(cursor) : null;
+      const after = cursor ? decodeCursor(tenant, cursor) : null;
       if (cursor && !after) {
         return toolError("That cursor isn't valid. Leave cursor out to start again from the first page.");
       }
       // One row more than the page, to learn whether another page exists.
-      const rows = await forTenant(env, caller.orgId, async (db) =>
+      const rows = await forTenant(env, tenant, async (db) =>
         (await db.query<OrderRow>(LIST_ORDERS_SQL, [
-          caller.orgId,
+          tenant.orgId,
           from ?? null,
           to ?? null,
           customer_email ?? null,
@@ -255,7 +260,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
         ])).rows,
       );
       const orders = rows.slice(0, limit);
-      const next_cursor = rows.length > limit ? encodeCursor(orders[orders.length - 1]!) : null;
+      const next_cursor = rows.length > limit ? encodeCursor(tenant, orders[orders.length - 1]!) : null;
       const text =
         orders.length === 0
           ? "No orders match."
@@ -273,7 +278,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       title: "Summarize sales",
       description:
         "Totals of the signed-in user's company's sales, grouped by month, product or customer, for all time or a date range: revenue in PKR, number of orders and units sold per group, plus the grand total. Use it for 'how much did we sell', trends, and top products or customers. It returns totals, not individual orders; use list_orders to see orders.",
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         group_by: z.enum(SUMMARY_GROUPS).describe(SUMMARY_GROUPS.map((g) => `${g}: ${SUMMARIES[g].about}`).join("; ")),
         from: isoDate.optional().describe("Optional: only sales on or after this date, YYYY-MM-DD."),
         to: isoDate.optional().describe("Optional: only sales on or before this date, YYYY-MM-DD."),
@@ -288,8 +293,8 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async ({ group_by, from, to, top }) => {
       if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
-      const dates = [caller.orgId, from ?? null, to ?? null];
-      const { groups, total } = await forTenant(env, caller.orgId, async (db) => ({
+      const dates = [tenant.orgId, from ?? null, to ?? null];
+      const { groups, total } = await forTenant(env, tenant, async (db) => ({
         groups: (await db.query<Row>(SUMMARIES[group_by].sql, [...dates, top])).rows,
         total: (await db.query<{ revenue: number; orders: number; units: number }>(SUMMARY_TOTAL_SQL, dates)).rows[0]!,
       }));
@@ -308,11 +313,11 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       title: "Create an order",
       description:
         "Record a NEW sales order for the signed-in user's company: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved. Use it only when the user clearly asks to record or place an order; confirm the customer, products and quantities with the user first. Returns the new order number, its lines and total in PKR.",
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         customer_email: z.string().trim().email().max(200).describe("The customer's email, as stored for your company."),
         items: z
           .array(
-            z.object({
+            z.strictObject({
               product_name: z.string().trim().min(1).max(100).describe("The product's exact name in your catalog."),
               quantity: z.number().int().min(1).max(1000).describe("How many, 1 to 1000."),
             }),
@@ -346,7 +351,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
     },
     async (input) => {
       try {
-        const order = await forTenant(env, caller.orgId, (db) => createOrder(db, caller.orgId, input));
+        const order = await forTenant(env, tenant, (db) => createOrder(db, tenant.orgId, input));
         const text =
           `Created order #${order.order_id} on ${order.ordered_at} for ${order.customer} (${order.customer_email}):\n` +
           order.lines.map((l) => `- ${l.quantity} x ${l.product} at ${l.unit_price} = ${l.line_total} PKR`).join("\n") +
@@ -372,7 +377,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       title: "List company members (admins only)",
       description:
         "List the people in your company with their name, email and role (admin or member). Only company admins may use this; for members it returns a permission error.",
-      inputSchema: z.object({}),
+      inputSchema: z.strictObject({}),
       outputSchema: z.object({
         members: z.array(
           z.object({ name: z.string(), email: z.string(), role: z.string(), joinedAt: z.string() }),
@@ -381,7 +386,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async () => {
-      if (caller.role !== "admin") {
+      if (tenant.role !== "admin") {
         return toolError(
           "Forbidden (403): only company admins can list members. Your role in this company is member. Ask an admin if you need this list.",
         );
@@ -393,7 +398,7 @@ export function createServer(env: Env, _notify: ServerNotifier, caller: Caller):
           where m."organizationId" = ?
           order by m."createdAt"`,
       )
-        .bind(caller.orgId)
+        .bind(tenant.orgId)
         .all<{ name: string; email: string; role: string; joinedAt: string }>();
       const members = results.map((r) => ({ ...r, joinedAt: String(r.joinedAt) }));
       return {

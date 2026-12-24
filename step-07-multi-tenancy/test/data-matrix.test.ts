@@ -110,7 +110,7 @@ async function writesLetThrough(): Promise<string[]> {
 async function listOrdersAsTool(sql: string, run: "forTenant" | "outside forTenant") {
   const params = [orgA, null, null, null, null, null, null, 500];
   const query = (db: Client) => db.query<{ customer: string }>(sql, params).then((r) => r.rows);
-  return run === "forTenant" ? forTenant(env, orgA, query) : withDb(env, query);
+  return run === "forTenant" ? forTenant(env, { orgId: orgA, tier: "shared" }, query) : withDb(env, query);
 }
 
 describe("1. the guards are in place", () => {
@@ -186,7 +186,7 @@ describe("1. the guards are in place", () => {
 describe("2. reads", () => {
   it("as A, every table shows rows, and only A's", async () => {
     for (const table of TABLES) {
-      const r = await forTenant(env, orgA, async (db) =>
+      const r = await forTenant(env, { orgId: orgA, tier: "shared" }, async (db) =>
         (await db.query(`select count(*)::int as total, count(*) filter (where org_id <> $1)::int as others from ${table}`, [orgA])).rows[0],
       );
       expect(r.total, table).toBeGreaterThan(0);
@@ -383,7 +383,7 @@ describe("7. the query check: every fixed query filters on the company by itself
     queries.push(["list_orders", LIST_ORDERS_SQL, [orgA, null, null, null, null, null, null, 500]]);
 
     for (const [name, sql, values] of queries) {
-      const underRls = await forTenant(env, orgA, async (db) => (await db.query(sql, values)).rows);
+      const underRls = await forTenant(env, { orgId: orgA, tier: "shared" }, async (db) => (await db.query(sql, values)).rows);
       const bypassing = await asOwner(async (db) => (await db.query(sql, values)).rows);
       expect(bypassing, name).toEqual(underRls);
     }

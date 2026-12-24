@@ -9,6 +9,7 @@
 // A Worker must still not keep a Client between requests: every request opens
 // its own, uses it, and closes it, which hands the connection back to the pool.
 import { Client } from "pg";
+import type { TenantContext } from "./tenant";
 
 // Time limits from book 19.17: connecting gets 10 seconds, which covers a Neon
 // branch waking up from idle, and the tests, where local Hyperdrive opens a
@@ -71,13 +72,15 @@ export class UserFacingError extends Error {}
 // clears it, so a pooled connection that Hyperdrive lends to the next request
 // never still carries this company. A query run any other way sees no rows.
 //
-// orgId must come from the verified token (caller.orgId), never from a tool's
-// input or the model. It is sent as the parameter $1, never glued into SQL.
+// It takes the request's tenant context (src/tenant.ts), whose company comes
+// from the verified token, never from a tool's input or the model. The company
+// is sent as the parameter $1, never glued into SQL.
 export async function forTenant<T>(
   env: DbEnv,
-  orgId: string,
+  tenant: Pick<TenantContext, "orgId" | "tier">,
   work: (db: Client) => Promise<T>,
 ): Promise<T> {
+  const { orgId } = tenant;
   if (!orgId) throw new Error("forTenant needs the company from the verified token.");
   try {
     return await withDb(env, async (db) => {

@@ -41,10 +41,26 @@ const base64url = (bytes: ArrayBuffer | Uint8Array) =>
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 
+const PASSWORD = "a-long-test-password";
+
+export interface Connection {
+  accessToken: string;
+  refreshToken: string;
+  // The pages the browser was sent to, in order.
+  pages: string[];
+}
+
 // Signs up a new user (which also creates their personal company) and returns
 // an access token for /mcp.
-export async function signUpAndGetToken(email: string, name: string): Promise<string> {
+export const signUpAndGetToken = async (email: string, name: string): Promise<string> =>
+  (await connect({ email, name })).accessToken;
+
+// The whole connect flow. With `name`: a new account. Without: an existing
+// user connecting again. `company` is the one to pick on /choose-company, for
+// a user who belongs to several.
+export async function connect({ email, name, company }: { email: string; name?: string; company?: string }): Promise<Connection> {
   await ensureTestClient();
+  const pages: string[] = [];
   const cookies = new Map<string, string>();
   const send = async (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -87,20 +103,32 @@ export async function signUpAndGetToken(email: string, name: string): Promise<st
   );
   const signIn = new URL(authorize.headers.get("location")!, BASE);
   if (signIn.pathname !== "/sign-in") throw new Error(`Expected /sign-in, got ${signIn}`);
+  pages.push(signIn.pathname);
 
-  const afterSignUp = await postJson("/api/auth/sign-up/email", {
-    name,
-    email,
-    password: "a-long-test-password",
-    oauth_query: signIn.search.slice(1),
-  });
-  const consent = new URL(afterSignUp.url, BASE);
-  const afterConsent = await postJson("/api/auth/oauth2/consent", {
-    accept: true,
-    oauth_query: consent.search.slice(1),
-  });
-  const code = new URL(afterConsent.url).searchParams.get("code");
-  if (!code) throw new Error(`No code in ${afterConsent.url}`);
+  const credentials = { email, password: PASSWORD, oauth_query: signIn.search.slice(1) };
+  const signedIn = name
+    ? await postJson("/api/auth/sign-up/email", { name, ...credentials })
+    : await postJson("/api/auth/sign-in/email", credentials);
+  let next = new URL(signedIn.url, BASE);
+  pages.push(next.pathname);
+
+  // The company picker, exactly as the page's script does it (src/pages.ts).
+  if (next.pathname === "/choose-company") {
+    if (!company) throw new Error("This user belongs to several companies: say which one to pick.");
+    await postJson("/api/auth/organization/set-active", { organizationId: company });
+    const picked = await postJson("/api/auth/oauth2/continue", { postLogin: true, oauth_query: next.search.slice(1) });
+    next = new URL(picked.url, BASE);
+    pages.push(next.pathname);
+  }
+  // The first time for this app and company, the user must press Allow. After
+  // that Better Auth remembers the consent and goes straight back to the app.
+  if (next.pathname === "/consent") {
+    const allowed = await postJson("/api/auth/oauth2/consent", { accept: true, oauth_query: next.search.slice(1) });
+    next = new URL(allowed.url);
+  }
+  if (!next.href.startsWith(REDIRECT_URI)) throw new Error(`Expected to return to the app, got ${next}`);
+  const code = next.searchParams.get("code");
+  if (!code) throw new Error(`No code in ${next}`);
 
   const token = await send("/api/auth/oauth2/token", {
     method: "POST",
@@ -115,7 +143,30 @@ export async function signUpAndGetToken(email: string, name: string): Promise<st
     }),
   });
   if (!token.ok) throw new Error(`token answered ${token.status}: ${await token.text()}`);
-  return ((await token.json()) as { access_token: string }).access_token;
+  const { access_token, refresh_token } = (await token.json()) as { access_token: string; refresh_token: string };
+  return { accessToken: access_token, refreshToken: refresh_token, pages };
+}
+
+// Asks for a fresh access token, as Claude does when the old one runs out.
+export const refresh = (refreshToken: string) =>
+  fetchWorker("/api/auth/oauth2/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      client_id: CLIENT_ID,
+      resource: `${BASE}/mcp`,
+    }),
+  });
+
+// Puts an existing user into a company, straight in D1.
+export async function addMember(orgId: string, userId: string, role: "admin" | "member" = "member") {
+  await env.AUTH_DB.prepare(
+    `insert into "member" ("id", "organizationId", "userId", "role", "createdAt") values (?, ?, ?, ?, ?)`,
+  )
+    .bind(crypto.randomUUID(), orgId, userId, role, new Date().toISOString())
+    .run();
 }
 
 // Reads a JWT's payload (the middle part). For tests only: this does NOT check
