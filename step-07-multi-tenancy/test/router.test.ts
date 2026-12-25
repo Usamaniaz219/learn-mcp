@@ -13,6 +13,8 @@ import { seedCompany } from "../scripts/seed-lib";
 import ordersSource from "../src/orders.ts?raw";
 import reportsSource from "../src/reports.ts?raw";
 import salesSource from "../src/sales.ts?raw";
+import settingsSource from "../src/settings.ts?raw";
+import membersSource from "../src/members.ts?raw";
 import serverSource from "../src/server.ts?raw";
 import { BASE, decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool } from "./mcp-client";
@@ -210,7 +212,7 @@ describe("every tenant database is built the same way", () => {
   it("same migrations, same role, same policies, but really different databases", async () => {
     const [first, ...others] = await Promise.all(DATABASES.map(picture));
     expect(first!.same.role).toEqual([{ u: "stockroom_app", rolbypassrls: false, rolsuper: false }]);
-    expect(first!.same.guards.filter((g) => g.relforcerowsecurity)).toHaveLength(5);
+    expect(first!.same.guards.filter((g) => g.relforcerowsecurity)).toHaveLength(6);
     expect(others.length).toBeGreaterThan(0);
     for (const other of others) {
       expect(other.same).toEqual(first!.same);
@@ -235,7 +237,7 @@ describe("every tenant database is built the same way", () => {
 
 describe("no tool knows which kind of customer it serves", () => {
   it("the tools' code never mentions a tier or a database name", () => {
-    for (const [file, source] of Object.entries({ serverSource, ordersSource, reportsSource, salesSource })) {
+    for (const [file, source] of Object.entries({ serverSource, ordersSource, reportsSource, salesSource, settingsSource, membersSource })) {
       const code = source.replace(/^\s*\/\/.*$/gm, ""); // without comments
       expect(code, file).not.toMatch(/\.tier|\.database|enterprise|HYPERDRIVE|databaseFor|withDb/);
     }

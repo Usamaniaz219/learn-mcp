@@ -50,6 +50,12 @@ export function createAuth(env: AuthEnv) {
       // "member".
       organization({
         creatorRole: "admin",
+        // An invitation is for one email address, so the person accepting it
+        // must be signed in with that address AND it must be verified.
+        // Otherwise anyone could sign up with a friend's address and take
+        // their invitation. This server sends no email, so Stockroom's staff
+        // mark an address as verified by hand (TENANCY.md, section 8).
+        requireEmailVerificationOnInvitation: true,
         organizationHooks: {
           // Every new company joins the companies list (migrations/0002) as a
           // shared customer. Only Stockroom's staff move one to its own
@@ -59,6 +65,16 @@ export function createAuth(env: AuthEnv) {
             await env.AUTH_DB.prepare(`insert into "tenants" ("org_id", "tier", "db_binding") values (?, 'shared', 'HYPERDRIVE')`)
               .bind(organization.id)
               .run();
+          },
+          // An invitation is only as good as the admin who sent it. If they
+          // were removed or demoted since, it no longer works.
+          beforeAcceptInvitation: async ({ invitation }) => {
+            const inviter = await env.AUTH_DB.prepare(`select "role" from "member" where "organizationId" = ? and "userId" = ?`)
+              .bind(invitation.organizationId, invitation.inviterId)
+              .first<{ role: string }>();
+            if (inviter?.role !== "admin") {
+              throw new APIError("FORBIDDEN", { message: "This invitation is no longer valid. Ask a company admin for a new one." });
+            }
           },
         },
       }),

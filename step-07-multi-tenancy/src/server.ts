@@ -40,6 +40,9 @@ import {
   encodeCursor,
   type OrderRow,
 } from "./reports";
+import type { createAuth } from "./auth";
+import { INVITATION_DAYS, MemberProblem, inviteMember, myCompanies, removeMember } from "./members";
+import { readSettings, saveSettings, settingsSchema, type Settings } from "./settings";
 import type { TenantContext } from "./tenant";
 import { logToolCalls } from "./tool-log";
 
@@ -68,12 +71,18 @@ function toolError(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
 
+// What a member gets when they call an admin-only tool. The check runs in the
+// handler on EVERY call: hiding a tool from a list is not protection.
+const adminsOnly = (what: string) =>
+  toolError(`Forbidden (403): only company admins can ${what}. Your role in this company is member. Ask an admin to do it.`);
+
 // notify publishes list-changed notices to clients listening on
 // subscriptions/listen (see src/index.ts). No tool uses it yet.
 // tenant is the verified company, user, role and tier for THIS request
 // (src/tenant.ts). No tool takes a company or user ID as input: every input is
 // a strict object, so an extra field such as org_id is refused, not ignored.
-export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantContext): McpServer {
+// auth is Better Auth, whose database adapter the member tools write through.
+export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantContext, auth: ReturnType<typeof createAuth>): McpServer {
   const server = new McpServer({
     name: "learn-mcp-step-07",
     version: "1.0.0",
@@ -415,6 +424,152 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
         ],
         structuredContent: { members },
       };
+    },
+  );
+
+  // ---- list_my_companies --------------------------------------------------
+  server.registerTool(
+    "list_my_companies",
+    {
+      title: "List my companies",
+      description:
+        "List the companies the signed-in user belongs to, with their role in each, and which one this connection works for. Use it when the user asks which company they are in or wants to work in another one. No tool can switch company: the user must reconnect this connector and choose the other company there.",
+      inputSchema: z.strictObject({}),
+      outputSchema: z.object({
+        companies: z.array(z.object({ name: z.string(), role: z.string(), current: z.boolean() })),
+        how_to_switch: z.string(),
+      }),
+      annotations: READ_ONLY,
+    },
+    async () => {
+      const companies = await myCompanies(env.AUTH_DB, tenant);
+      const how_to_switch =
+        "This connection works for one company only. To work in another, disconnect and reconnect this connector in your AI app, and choose the other company while signing in.";
+      const text = companies.map((c) => `- ${c.name}: ${c.role}${c.current ? " (this connection)" : ""}`).join("\n");
+      return {
+        content: [{ type: "text" as const, text: `You belong to ${companies.length} company(ies):\n${text}\n\n${how_to_switch}` }],
+        structuredContent: { companies, how_to_switch },
+      };
+    },
+  );
+
+  // ---- Company settings ---------------------------------------------------
+  const settingsText = (s: Settings) =>
+    `Currency: ${s.currency}\nBusiness year starts in month: ${s.fiscal_year_start_month}\n` +
+    `Monthly sales threshold: ${s.sales_threshold === null ? "none" : `${s.sales_threshold} ${s.currency}`}`;
+
+  server.registerTool(
+    "get_company_settings",
+    {
+      title: "Get company settings",
+      description:
+        "Read the company's settings: its currency code, the month its business year starts in (1 to 12), and its monthly sales threshold (the sales level it watches, or none). Everyone in the company may read them. A change can take a few minutes to show everywhere.",
+      inputSchema: z.strictObject({}),
+      outputSchema: settingsSchema,
+      annotations: READ_ONLY,
+    },
+    async () => {
+      const settings = await readSettings(env, tenant);
+      return { content: [{ type: "text" as const, text: settingsText(settings) }], structuredContent: { ...settings } };
+    },
+  );
+
+  server.registerTool(
+    "update_company_settings",
+    {
+      title: "Update company settings (admins only)",
+      description:
+        "Change the company's settings: currency, business year start month, or monthly sales threshold. Give only the settings to change; the others stay as they are. Only company admins may use this; for members it returns a permission error. Use it only when the user clearly asks for the change. Changing the currency does not convert any amounts: sales stay recorded in PKR.",
+      inputSchema: z
+        .strictObject({
+          currency: z
+            .string()
+            .trim()
+            .toUpperCase()
+            .regex(/^[A-Z]{3}$/, "Use a three-letter currency code, such as PKR.")
+            .optional()
+            .describe("Optional: a three-letter currency code, such as PKR or USD."),
+          fiscal_year_start_month: z.number().int().min(1).max(12).optional().describe("Optional: the month the business year starts in, 1 (January) to 12. July is 7."),
+          sales_threshold: z.number().min(0).max(999_999_999_999).nullable().optional().describe("Optional: the monthly sales level to watch, in the company's currency. null removes it."),
+        })
+        .refine((change) => Object.values(change).some((v) => v !== undefined), "Give at least one setting to change."),
+      outputSchema: settingsSchema,
+      // Overwrites the old values (destructive); doing it twice changes nothing more.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (change) => {
+      if (tenant.role !== "admin") return adminsOnly("change the settings");
+      const settings = await saveSettings(env, tenant, change);
+      return {
+        content: [{ type: "text" as const, text: `Saved. The settings are now:\n${settingsText(settings)}` }],
+        structuredContent: { ...settings },
+      };
+    },
+  );
+
+  // ---- Members: invite and remove ------------------------------------------
+  server.registerTool(
+    "invite_member",
+    {
+      title: "Invite someone to the company (admins only)",
+      description:
+        `Invite a person to the user's company by email, as a member (default) or an admin. Only company admins may use this. It sends NO email: it returns a link for the user to pass on, valid for ${INVITATION_DAYS} days and only for that email address. Inviting the same address again replaces the old link. Confirm the email address and the role with the user first.`,
+      inputSchema: z.strictObject({
+        email: z.string().trim().email().max(200).describe("The email address of the person to invite."),
+        role: z.enum(["member", "admin"]).default("member").describe("member (default), or admin, who can also change settings and manage people."),
+      }),
+      outputSchema: z.object({ email: z.string(), role: z.string(), link: z.string(), expires_at: z.string() }),
+      // Adds a record; calling it twice makes a new link. No email leaves the server.
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (input) => {
+      if (tenant.role !== "admin") return adminsOnly("invite people");
+      try {
+        const invitation = await inviteMember(auth, tenant, input);
+        const link = `${env.BETTER_AUTH_URL}/accept-invitation?id=${encodeURIComponent(invitation.id)}`;
+        const expires_at = invitation.expiresAt.toISOString();
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `Invited ${invitation.email} as ${invitation.role}. No email was sent. Pass on this link, valid until ${expires_at.slice(0, 10)}:\n${link}\n` +
+                "They sign in there with that email address, which Stockroom must have checked first, and press Join.",
+            },
+          ],
+          structuredContent: { email: invitation.email, role: invitation.role, link, expires_at },
+        };
+      } catch (err) {
+        if (err instanceof MemberProblem) return toolError(err.message);
+        throw err;
+      }
+    },
+  );
+
+  server.registerTool(
+    "remove_member",
+    {
+      title: "Remove someone from the company (admins only)",
+      description:
+        "Remove a person from the user's company, by email. Only company admins may use this. They lose access on their very next call, and open invitations to that address stop working. Their account and their other companies are not touched. Nobody can remove themself. Confirm the person with the user first.",
+      inputSchema: z.strictObject({
+        email: z.string().trim().email().max(200).describe("The email address of the person to remove, as shown by list_company_members."),
+      }),
+      outputSchema: z.object({ removed: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      if (tenant.role !== "admin") return adminsOnly("remove people");
+      try {
+        const { email } = await removeMember(auth, tenant, input);
+        return {
+          content: [{ type: "text" as const, text: `Removed ${email} from your company. Their next call will be refused.` }],
+          structuredContent: { removed: email },
+        };
+      } catch (err) {
+        if (err instanceof MemberProblem) return toolError(err.message);
+        throw err;
+      }
     },
   );
 

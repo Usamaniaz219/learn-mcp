@@ -2,7 +2,7 @@
 
 A **tenant** is one customer company. This server serves many tenants from one deployment. This file records how their data is kept apart, why we chose it, and every place in the code where a company's data is touched.
 
-**Status (24 Dec 2026):** the decision is made, and section 5 is built and tested: the tenant context, the companies list, the router and one migration command for every database. The parts of section 6 marked "Not built" are still the plan. Section 7 is filled in when the cross-tenant tests have run.
+**Status (25 Dec 2026):** the decision is made, and section 5 is built and tested: the tenant context, the companies list, the router and one migration command for every database. The settings, member and invitation tools in section 6 are built too. Section 7 is filled in when the cross-tenant tests have run.
 
 ## 1. The decision
 
@@ -98,7 +98,7 @@ The migrations also put the made-up `demo-company` sample rows in every database
 
 ### Tools
 
-"Today" describes the code after prompt 4. Every tool receives the tenant context, and refuses any input field it doesn't know, such as `org_id`.
+"Today" describes the code after prompt 5. Every tool receives the tenant context, and refuses any input field it doesn't know, such as `org_id`.
 
 | Tool | Data it touches | Today | Plan |
 | --- | --- | --- | --- |
@@ -109,9 +109,9 @@ The migrations also put the made-up `demo-company` sample rows in every database
 | `get_sales_summary` | Totals of sales rows | `forTenant` + `org_id` in the query | Same |
 | `create_order` | **Writes** orders | `forTenant` + `org_id` in every statement | Same. A row for another company is refused by the policy |
 | `list_company_members` (admin) | Names and emails, in D1 | Filter on `organizationId` from the token. D1 has no row-level security, so this filter is the only guard | Cross-tenant tests cover it |
-| `list_my_companies` (new, prompt 5) | The user's own memberships, in D1 | Not built | Filter on the `userId` from the token |
-| `get_company_settings`, `update_company_settings` (new, prompt 5) | The settings row in Neon, and its copy in KV | Not built | Router + row-level security. KV key from `tenantKey(ctx, "settings")`. The update is admin only and clears the copy |
-| `invite_member`, `remove_member` (new, prompt 5) | Invitations and members, in D1 | Not built | Admin only. The company always comes from the context |
+| `list_my_companies` | The user's own memberships, in D1 | Filter on the `userId` from the token. Gives names and roles, never a company ID | Same |
+| `get_company_settings`, `update_company_settings` | One row in Neon (`company_settings`), and its copy in KV | `forTenant` + `org_id` in the query. KV key from `tenantKey(ctx, "settings")`. The update is admin only and clears the copy after saving | Same |
+| `invite_member`, `remove_member` | Invitations and members, in D1 | Admin only, checked in the tool and again in `src/members.ts`. The company always comes from the context. Removing also cancels the person's open invitations and deletes their connections to this company | Same |
 
 ### Resources and prompts
 
@@ -121,10 +121,10 @@ This server has none today: the notes resources and the prompt were removed in s
 
 | Place | Today | Plan |
 | --- | --- | --- |
-| **Workers KV** | Not used in this step yet | Settings copies only. Every key starts with the company: `org:<orgId>:settings` |
+| **Workers KV** | Settings copies only, kept 5 minutes at most. Every key starts with the company: `org:<orgId>:settings`. An enterprise company's settings are copied here too: a currency, a month and one number, never customers or sales. If its contract forbids even that, skip the copy for that tier | Same |
 | **D1 sign-in database** | Users, companies, members, tokens and the `tenants` table. No row-level security | Every query filters on the context's company or user |
 | **Choosing the company at sign-in** | Built in prompt 3: someone in several companies picks one on `/choose-company` every time they connect. The page lists only their own companies, and membership is checked again whenever a token is made or refreshed | Test it on the deployed server (prompt 8) |
-| **Better Auth's own web routes** (`/api/auth/organization/...`) | Open to a signed-in browser session, with the plugin's own role checks | Reviewed in prompt 5, so that they can't go around our rules |
+| **Better Auth's own web routes** (`/api/auth/organization/...`) | Closed, except the five our pages use: `list`, `set-active`, `get-invitation`, `accept-invitation` and `reject-invitation`. The rest answer 404, so nobody can go around our tools | Same |
 | **Logs** | One line per tool call (`src/tool-log.ts`): company, user, tool, outcome, time, request ID, and which database binding was used. Never the token, the input or the result. On a database failure, also the binding and an error code. Input refused before the tool runs is not logged | Same |
 | **Error messages** | "Not found" never says whether another company has the item | Same rule for every new tool |
 | **Memory between requests** | None: a new MCP server is built for each request | Same. No company or user is ever kept in a module-level variable |
@@ -145,5 +145,13 @@ This server has none today: the notes resources and the prompt were removed in s
 
 ## 8. Known limits
 
-- **Invitations need a verified email, and this server sends no email.** An invitation may only be accepted by a signed-in user whose verified email matches it. With email-and-password sign-up nothing verifies the address yet, so prompt 5 must say exactly how an address becomes verified.
+- **Invitations need a verified email, and this server sends no email.** An invitation works only for a signed-in user whose verified email is the invited one. Nothing here can verify an address by itself, so Stockroom's staff do it by hand: they check with the person in another way (a phone call, for example), then run this, and the person opens the link again. A real product would send a verification email instead.
+
+  ```powershell
+  npx cf d1 query d03ab684-a8d7-4085-a117-a660bba3a589 --sql "update user set emailVerified = 1 where email = 'the-address'"
+  ```
+
+- **The currency setting is a label.** Sales are recorded in PKR, and the sales tools still say PKR. Changing the setting converts nothing. The start month and the threshold are stored, but no report uses them yet.
+- **A settings change can take a few minutes to show everywhere,** because of the KV copy. Membership and roles never use KV.
+- **Two admins removing each other at the same moment** could leave a company with no admin. Stockroom's staff would have to repair that by hand.
 - **Closing a company** means stopping its sign-ins, then deleting its data in every store: the sales rows (or the whole enterprise database), the settings, its KV keys, and its members and tokens in D1. No tool does this in this step. It is a job for Stockroom's own staff.

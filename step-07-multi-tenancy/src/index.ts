@@ -5,7 +5,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createServer } from "./server";
 import { createAuth } from "./auth";
-import { chooseCompanyPage, consentPage, signInPage } from "./pages";
+import { acceptInvitationPage, chooseCompanyPage, consentPage, signInPage } from "./pages";
 import { resolveTenant, tenantFrom } from "./tenant";
 
 // The handler is built ONCE per running copy of the Worker (not per request),
@@ -20,7 +20,7 @@ import { resolveTenant, tenantFrom } from "./tenant";
 // (The ": McpServer" return type lets TypeScript accept the factory using
 // mcpHandler before mcpHandler itself is finished being defined.)
 // The factory also receives the verified tenant context (see /mcp below).
-const mcpHandler = createMcpHandler(({ authInfo }): McpServer => createServer(env, mcpHandler.notify, tenantFrom(authInfo)), {
+const mcpHandler = createMcpHandler(({ authInfo }): McpServer => createServer(env, mcpHandler.notify, tenantFrom(authInfo), getAuth()), {
   route: "/mcp",
 });
 
@@ -68,6 +68,27 @@ const getGuardedMcp = () =>
     { resource: `${env.BETTER_AUTH_URL}/mcp` },
   ));
 
+// The organization plugin also opens its own web routes under
+// /api/auth/organization/: about thirty, for inviting, removing, changing
+// roles, making or deleting companies and more. Anyone signed in on this site
+// could call them and go around our tools and their rules. So only the five our
+// pages use stay open; every other one answers 404, including any that a later
+// version of the library adds.
+const OPEN_ORGANIZATION_ROUTES = new Set(["list", "set-active", "get-invitation", "accept-invitation", "reject-invitation"]);
+
+function isClosedRoute(pathname: string): boolean {
+  let path = pathname;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    return true; // not a readable address
+  }
+  if (!/organization/i.test(path)) return false;
+  // Exactly the plain address, or it's closed: no odd spellings get through.
+  const route = /^\/api\/auth\/organization\/([a-z-]+)$/.exec(pathname)?.[1];
+  return !route || !OPEN_ORGANIZATION_ROUTES.has(route);
+}
+
 // Security headers for the sign-in, company and consent pages:
 // - frame-ancestors 'none' / X-Frame-Options: no other site may show these
 //   pages inside a frame, so nobody can trick you into clicking "Allow"
@@ -101,14 +122,16 @@ export default {
       return getGuardedMcp()(request);
     }
 
-    // Door 2: the three pages of the sign-in flow.
+    // Door 2: the pages of the sign-in flow, and the one for invitations.
     if (url.pathname === "/sign-in") return html(signInPage());
     if (url.pathname === "/choose-company") return html(chooseCompanyPage());
     if (url.pathname === "/consent") return html(consentPage());
+    if (url.pathname === "/accept-invitation") return html(acceptInvitationPage());
 
     // Doors 3 and 4: Better Auth's own routes (sign-in, oauth2/authorize,
     // oauth2/token, jwks) and the discovery signposts under /.well-known/.
     if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/")) {
+      if (isClosedRoute(url.pathname)) return new Response("Not Found", { status: 404 });
       return getAuth().handler(request);
     }
 

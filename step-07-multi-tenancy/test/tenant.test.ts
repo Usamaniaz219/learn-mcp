@@ -108,6 +108,11 @@ describe("no tool takes a company or a user from its input", () => {
       get_sales_summary: { group_by: "month" },
       create_order: { customer_email: "x@y.test", items: [{ product_name: "Pen", quantity: 1 }] },
       list_company_members: {},
+      list_my_companies: {},
+      get_company_settings: {},
+      update_company_settings: { currency: "PKR" },
+      invite_member: { email: "x@y.test" },
+      remove_member: { email: "x@y.test" },
     };
     for (const { name } of tools) {
       expect(valid[name], `add ${name} to this test`).toBeDefined();

@@ -173,3 +173,25 @@ export async function addMember(orgId: string, userId: string, role: "admin" | "
 // the signature; the server does that.
 export const decodePayload = (jwt: string) =>
   JSON.parse(atob(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as Record<string, unknown>;
+
+// A signed-in browser on this site, for the pages that need one (accepting an
+// invitation). With `name` it creates the account first.
+export async function browser({ email, name }: { email: string; name?: string }) {
+  const signedIn = await fetchWorker(name ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE },
+    body: JSON.stringify({ email, password: PASSWORD, ...(name ? { name } : {}) }),
+  });
+  if (!signedIn.ok) throw new Error(`sign-in answered ${signedIn.status}: ${await signedIn.text()}`);
+  const cookie = signedIn.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  return {
+    get: (path: string) => fetchWorker(path, { headers: { cookie } }),
+    post: (path: string, body: unknown) =>
+      fetchWorker(path, { method: "POST", headers: { "content-type": "application/json", origin: BASE, cookie }, body: JSON.stringify(body) }),
+  };
+}
+
+// What Stockroom's staff do after checking that an address really belongs to
+// the person (TENANCY.md, section 8).
+export const markEmailVerified = (email: string) =>
+  env.AUTH_DB.prepare(`update "user" set "emailVerified" = 1 where "email" = ?`).bind(email).run();

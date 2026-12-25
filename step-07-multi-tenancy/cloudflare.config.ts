@@ -46,6 +46,12 @@ export default defineConfig(({ mode }) => ({
 				name: "learn-mcp-step-07-auth",
 				id: "d03ab684-a8d7-4085-a117-a660bba3a589",
 			}),
+			// Workers KV namespace "learn-mcp-step-07-settings": quick copies of the
+			// companies' settings (src/settings.ts). The real copy is in Neon.
+			// Every key starts with the company. The id is not a secret.
+			SETTINGS_CACHE: bindings.kv({
+				id: "d408db4351b243549122ca099f495035",
+			}),
 			BETTER_AUTH_URL: bindings.text(mode === "production" ? DEPLOYED_URL : LOCAL_URL),
 			// Set locally in .dev.vars and, when deployed, as a Worker secret.
 			BETTER_AUTH_SECRET: bindings.secret(),

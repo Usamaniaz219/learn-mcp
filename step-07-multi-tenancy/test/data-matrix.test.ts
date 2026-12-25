@@ -22,11 +22,12 @@ import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL } from ".
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../src/sales";
 import { seedCompany } from "../scripts/seed-lib";
 import ordersSource from "../src/orders.ts?raw";
+import settingsSource from "../src/settings.ts?raw";
 import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool } from "./mcp-client";
 import { asOwner } from "./owner-db";
 
-const TABLES = ["categories", "customers", "products", "orders", "order_items"] as const;
+const TABLES = ["categories", "customers", "products", "orders", "order_items", "company_settings"] as const;
 const MARKER = /only-in-b/i;
 const B_EMAIL = "only-in-b@b-company.test";
 const B_PRODUCT = "Only-In-B Widget";
@@ -43,6 +44,13 @@ beforeAll(async () => {
   await asOwner(async (db) => {
     await seedCompany(db, orgA);
     await seedCompany(db, orgB);
+    // Migration 007's table: one settings row each.
+    for (const org of [orgA, orgB]) {
+      await db.query("begin");
+      await db.query("select set_config('app.tenant_id', $1, true)", [org]);
+      await db.query("insert into company_settings (org_id, updated_by) values ($1, 'test')", [org]);
+      await db.query("commit");
+    }
     // Rows only B has, so any leak to A is easy to spot.
     await db.query("begin");
     await db.query("select set_config('app.tenant_id', $1, true)", [orgB]);
@@ -87,6 +95,7 @@ const foreignRow = (org: string): Record<(typeof TABLES)[number], [string, unkno
   products: ["insert into products (org_id, product_id, category_id, name, list_price) values ($1, 9001, 1, 'Planted', 1)", [org]],
   orders: ["insert into orders (org_id, order_id, customer_id, ordered_at) values ($1, 9001, 2, current_date)", [org]],
   order_items: ["insert into order_items (org_id, order_id, product_id, quantity, unit_price) values ($1, 1001, 9001, 1, 1)", [org]],
+  company_settings: ["insert into company_settings (org_id, updated_by) values ($1, 'planted')", [org]],
 });
 
 // THE WRITE CHECK of the matrix: acting as A, every attempt to write a row
@@ -121,7 +130,7 @@ describe("1. the guards are in place", () => {
         [TABLES],
       )).rows,
     );
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(TABLES.length);
     for (const r of rows) expect(r, r.relname).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
   });
 
@@ -390,7 +399,7 @@ describe("7. the query check: every fixed query filters on the company by itself
   }, 300_000);
 
   it("every SQL text in the code that touches a sales table filters on org_id = $1 (a search of the queries themselves)", () => {
-    const business = /\b(from|join|into|update)\s+(categories|customers|products|orders|order_items)\b/i;
+    const business = /\b(from|join|into|update)\s+(categories|customers|products|orders|order_items|company_settings)\b/i;
     const missing: string[] = [];
     // The finished queries the read tools run, as the code builds them.
     const built: Record<string, string> = {
@@ -403,11 +412,11 @@ describe("7. the query check: every fixed query filters on the company by itself
     for (const [name, sql] of Object.entries(built)) {
       if (business.test(sql) && !/\borg_id\s*=\s*\$1\b/.test(sql)) missing.push(name);
     }
-    // create_order's statements, read straight from src/orders.ts: each
-    // must name org_id and the company parameter $1.
-    for (const m of ordersSource.matchAll(/`([^`]*)`|"((?:[^"\\]|\\.)*)"/g)) {
+    // The statements that write, read straight from src/orders.ts and
+    // src/settings.ts: each must name org_id and the company parameter $1.
+    for (const m of (ordersSource + settingsSource).matchAll(/`([^`]*)`|"((?:[^"\\]|\\.)*)"/g)) {
       const sql = m[1] ?? m[2] ?? "";
-      if (business.test(sql) && !(/org_id/.test(sql) && /\$1\b/.test(sql))) missing.push(`orders.ts: ${sql.trim().slice(0, 60)}`);
+      if (business.test(sql) && !(/org_id/.test(sql) && /\$1\b/.test(sql))) missing.push(`written in the code: ${sql.trim().slice(0, 60)}`);
     }
     expect(Object.keys(built).length).toBeGreaterThan(15);
     expect(missing).toEqual([]);

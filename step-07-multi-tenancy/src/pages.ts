@@ -1,4 +1,4 @@
-// The three web pages of the sign-in flow. Better Auth sends the browser here
+// The web pages of the sign-in flow, and the page for invitations. Better Auth sends the browser here
 // with the original request as a signed query string (?...&sig=...). Each page
 // passes that whole string back as `oauth_query`, and Better Auth answers with
 // the next address to go to: the company picker (only for people in several
@@ -119,4 +119,84 @@ export const consentPage = () =>
      const err = document.getElementById("err");
      document.getElementById("allow").onclick = () => postAndFollow("/oauth2/consent", { accept: true }, err);
      document.getElementById("deny").onclick = () => postAndFollow("/oauth2/consent", { accept: false }, err);`,
+  );
+
+// Where an invited person says yes or no. The link is made by the invite_member
+// tool. Better Auth checks everything again on the server: the invitation is
+// open, the signed-in email is the invited one, and it is verified.
+export const acceptInvitationPage = () =>
+  page(
+    "Invitation · Stockroom",
+    `<h1 id="title">Your invitation</h1>
+     <p id="text">One moment…</p>
+     <form id="f" hidden>
+       <div id="nameRow" hidden><label for="name">Your name</label><input id="name" autocomplete="name"></div>
+       <label for="email">Email (the invited one)</label><input id="email" type="email" required autocomplete="email">
+       <label for="password">Password</label><input id="password" type="password" required minlength="8" autocomplete="current-password">
+       <button id="go">Sign in</button>
+       <div class="switch"><a href="#" id="toggle">New here? Create an account</a></div>
+     </form>
+     <div id="answer" hidden>
+       <button id="accept">Join</button>
+       <button id="decline" class="alt">No, thanks</button>
+     </div>
+     <button id="other" class="alt" hidden>Use another account</button>
+     <div class="err" id="err" role="alert"></div>`,
+    `const $ = (id) => document.getElementById(id);
+     const invitationId = new URLSearchParams(location.search).get("id") || "";
+     const say = (title, text) => { $("title").textContent = title; $("text").textContent = text; };
+     const show = (...ids) => { for (const id of ["f", "answer", "other"]) $(id).hidden = !ids.includes(id); };
+     const post = (path, body) => fetch("/api/auth" + path, {
+       method: "POST", credentials: "include",
+       headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+     });
+     const messageOf = async (res) => (await res.json().catch(() => ({}))).message || "Something went wrong. Try again.";
+
+     async function load() {
+       $("err").textContent = "";
+       const res = await fetch("/api/auth/organization/get-invitation?id=" + encodeURIComponent(invitationId), { credentials: "include" });
+       if (res.status === 401) { say("Your invitation", "Sign in with the email address that was invited."); show("f"); return; }
+       if (!res.ok) {
+         const { code, message } = await res.json().catch(() => ({}));
+         if (code === "EMAIL_VERIFICATION_REQUIRED_FOR_INVITATION") {
+           say("Your email isn't checked yet", "Stockroom must first check that this email address is yours. Ask the person who invited you, then open this link again.");
+         } else if (code === "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION") {
+           say("This is for someone else", "You are signed in with a different email address than the one that was invited.");
+         } else say("This invitation can't be used", message || "It may have run out. Ask for a new one.");
+         show("other"); return;
+       }
+       const invitation = await res.json();
+       say("Join " + invitation.organizationName + "?", invitation.inviterEmail + " invited you as " + (invitation.role === "admin" ? "an admin." : "a member."));
+       show("answer", "other");
+     }
+
+     let signUp = false;
+     $("toggle").onclick = (e) => {
+       e.preventDefault(); signUp = !signUp;
+       $("nameRow").hidden = !signUp; $("name").required = signUp;
+       $("go").textContent = signUp ? "Create account" : "Sign in";
+       $("toggle").textContent = signUp ? "Have an account? Sign in" : "New here? Create an account";
+       $("password").autocomplete = signUp ? "new-password" : "current-password";
+     };
+     $("f").onsubmit = async (e) => {
+       e.preventDefault(); $("err").textContent = "";
+       const body = { email: $("email").value, password: $("password").value };
+       const res = await (signUp ? post("/sign-up/email", { ...body, name: $("name").value }) : post("/sign-in/email", body));
+       if (!res.ok) { $("err").textContent = await messageOf(res); return; }
+       load();
+     };
+     $("accept").onclick = async () => {
+       const res = await post("/organization/accept-invitation", { invitationId });
+       if (!res.ok) { $("err").textContent = await messageOf(res); return; }
+       say("You're in", "Now connect Stockroom again in your AI app and choose this company.");
+       show();
+     };
+     $("decline").onclick = async () => {
+       const res = await post("/organization/reject-invitation", { invitationId });
+       if (!res.ok) { $("err").textContent = await messageOf(res); return; }
+       say("Invitation declined", "You can close this page.");
+       show();
+     };
+     $("other").onclick = async () => { await post("/sign-out", {}); load(); };
+     load();`,
   );
