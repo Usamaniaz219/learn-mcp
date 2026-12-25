@@ -141,7 +141,27 @@ This server has none today: the notes resources and the prompt were removed in s
 
 ## 7. Test results
 
-*Filled in by prompt 7, after the cross-tenant suite in `test/tenancy/` has run.*
+**25 December 2026: every break-in attempt failed. 32 of 32 cross-tenant tests pass, and all 172 tests in the project.** Run them with `npm test`, or only these with `npx vitest run test/tenancy`.
+
+The suite makes three companies: **small** and **neighbour** on the shared tier, in the same database, and **retailer** on the enterprise tier, in its own database. Each holds secret names, numbers and settings that appear nowhere else. Most attacks run in three directions: small to neighbour, small to retailer, and retailer to small.
+
+| Attack | Result |
+| --- | --- |
+| Call every tool, using the victim's customer, product, admin email and next-page cursor | Nothing of the victim's in any answer |
+| Guess the victim's order number | Nothing found, the same as for a number nobody has |
+| Name the victim in a tool's input, the web address, a header or a cookie | Input refused, the rest ignored |
+| Read guessed resource and prompt addresses | Refused, the same as for ones that don't exist. The server offers none |
+| Read or clear the victim's settings copy in KV | Not reached. Every key starts with its own company |
+| Run every fixed query with its `org_id` filter removed | Row-level security still hides every other company's rows |
+| Open the wrong company's database (a router mistake) | No rows |
+| Pick a company they don't belong to while connecting | Refused |
+| Edit the token to name the victim | Refused (401) |
+| Use an old token, refresh it or connect again after removal | Refused. Connecting again leads only to their own company |
+| After all attacks: compare every company's sales rows with before | Not one row changed |
+
+**Can these tests fail?** Yes. We broke the code on purpose in four ways, two at a time, and the suite failed each time: a KV key without the company, a member list without its company filter, no membership check, and no row-level security on `customers`. A control test also runs the torn queries as a database role that skips row-level security, and there the neighbour's rows do leak.
+
+**What the tests don't cover:** they run on a test copy, not on the deployed server. Prompt 8 checks the deployed one by hand.
 
 ## 8. Known limits
 
