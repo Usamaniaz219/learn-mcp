@@ -73,6 +73,12 @@ export default defineConfig(({ mode }) => ({
 				id: HYPERDRIVE_RETAILER_ID,
 				dev: { connectionString: process.env.HYPERDRIVE_LOCAL_URL },
 			}),
+			// Workers AI, for turning text into numbers with bge-m3 (src/embed.ts).
+			// No key needed: the Worker is allowed in by this binding. There is no
+			// local copy of the model, so `npm run dev` calls the real one.
+			AI: bindings.ai({ dev: { remote: true } }),
+			// Which embedder src/embed.ts uses. Only the tests get the test one.
+			EMBEDDINGS: bindings.text(mode === "test" ? "test" : "workers-ai"),
 		},
 	},
 }));

@@ -46,6 +46,8 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         config: true,
+        // Never call Cloudflare from a test: no network, no login, no cost.
+        remoteBindings: false,
         miniflare: {
           // Replaces the HYPERDRIVE binding's local connection string from
           // cloudflare.config.ts (the dev branch) with the test branch.

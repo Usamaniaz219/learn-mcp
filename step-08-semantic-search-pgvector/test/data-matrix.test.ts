@@ -22,6 +22,7 @@ import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL } from ".
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../src/sales";
 import { seedCompany } from "../scripts/seed-lib";
 import ordersSource from "../src/orders.ts?raw";
+import policiesSource from "../src/policies.ts?raw";
 import settingsSource from "../src/settings.ts?raw";
 import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool } from "./mcp-client";
@@ -422,9 +423,9 @@ describe("7. the query check: every fixed query filters on the company by itself
     for (const [name, sql] of Object.entries(built)) {
       if (business.test(sql) && !/\borg_id\s*=\s*\$1\b/.test(sql)) missing.push(name);
     }
-    // The statements that write, read straight from src/orders.ts and
-    // src/settings.ts: each must name org_id and the company parameter $1.
-    for (const m of (ordersSource + settingsSource).matchAll(/`([^`]*)`|"((?:[^"\\]|\\.)*)"/g)) {
+    // The statements that write, read straight from src/orders.ts,
+    // src/settings.ts and src/policies.ts: each must name org_id and the company parameter $1.
+    for (const m of (ordersSource + settingsSource + policiesSource).matchAll(/`([^`]*)`|"((?:[^"\\]|\\.)*)"/g)) {
       const sql = m[1] ?? m[2] ?? "";
       if (business.test(sql) && !(/org_id/.test(sql) && /\$1\b/.test(sql))) missing.push(`written in the code: ${sql.trim().slice(0, 60)}`);
     }

@@ -27,3 +27,10 @@ TEST_DATABASE_URL=postgresql://neondb_owner:password@ep-test-branch.neon.tech/ne
 # (the HYPERDRIVE binding's local connection string). Don't type it:
 # `npm run db:role-password` writes this line for you.
 HYPERDRIVE_LOCAL_URL=postgresql://stockroom_app:password@ep-dev-branch.neon.tech/neondb?sslmode=require
+
+# For `npm run embed` on your computer: bge-m3 on Workers AI. The account ID is
+# in the Cloudflare dashboard. The token is a custom API token with only two
+# permissions, Workers AI Read and Workers AI Edit. Don't rename it to
+# CLOUDFLARE_API_TOKEN: cf would then use it for deploys too.
+WORKERS_AI_ACCOUNT_ID=your-account-id
+WORKERS_AI_API_TOKEN=your-workers-ai-token

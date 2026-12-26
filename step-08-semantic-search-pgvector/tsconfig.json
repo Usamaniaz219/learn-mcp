@@ -22,6 +22,7 @@
     "test/**/*.ts",
     "scripts/migrate*.ts",
     "scripts/seed*.ts",
+    "scripts/embed*.ts",
     "scripts/query.ts",
     ".cloudflare/types/**/*.d.ts"
   ]
