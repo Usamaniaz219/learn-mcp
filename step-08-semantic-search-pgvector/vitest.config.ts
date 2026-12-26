@@ -80,8 +80,11 @@ export default defineConfig(async () => {
       // into the local runtime, which can take several seconds on Windows.
       // Vitest's default of 5 seconds per test is too tight for that start-up.
       // Neon's test branch may also need a moment to wake from idle.
-      testTimeout: 60_000,
-      hookTimeout: 120_000,
+      // On a slow evening each trip to Neon can take a second or more instead of a
+      // quarter of one, so the limits are generous. They only stop a test that
+      // hangs; a normal run never gets near them.
+      testTimeout: 180_000,
+      hookTimeout: 300_000,
       // One test file at a time. Every file talks to the same Neon test
       // branch from far away; with all twelve at once, connections queue up
       // past the connect limit in src/db.ts and fail. The data

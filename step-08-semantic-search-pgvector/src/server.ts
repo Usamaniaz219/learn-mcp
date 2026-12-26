@@ -48,7 +48,8 @@ import type { createAuth } from "./auth";
 import { INVITATION_DAYS, MemberProblem, inviteMember, myCompanies, removeMember } from "./members";
 import { readSettings, saveSettings, settingsSchema, type Settings } from "./settings";
 import { MAX_DOCUMENT_LENGTH, MAX_PASSAGES, MAX_PASSAGE_LENGTH, PolicyProblem } from "./policies";
-import { SearchUnavailable, TOP_PASSAGES, findProducts, savePolicy, searchPolicy } from "./search";
+import { SearchUnavailable, findProducts, savePolicy, searchPolicy } from "./search";
+import { TOP_PASSAGES } from "./search-sql";
 import type { TenantContext } from "./tenant";
 import { logToolCalls } from "./tool-log";
 

@@ -63,7 +63,7 @@ describe("list_orders", () => {
     expect(seen).toHaveLength(all); // 111 orders: pages of 50, 50 and 11
     expect(new Set(seen).size).toBe(all); // none twice
     expect(pages).toBe(3);
-  }, 60_000);
+  }, 180_000);
 
   it("filters by customer email, product name and date range", async () => {
     const { email, product } = await asOwner(async (db) => ({

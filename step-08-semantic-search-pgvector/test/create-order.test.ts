@@ -130,7 +130,7 @@ describe("create_order", () => {
     expect(new Set(ids).size).toBe(5);
     const sorted = [...ids].sort((a, b) => a - b);
     expect(sorted[4]! - sorted[0]!).toBe(4); // five numbers in a row, no gaps, no clashes
-  }, 60_000);
+  }, 180_000);
 
   it("can't use another company's customers: a company with no data gets 'No customer'", async () => {
     const reply = await callTool(empty, "create_order", {

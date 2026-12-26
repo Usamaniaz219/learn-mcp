@@ -15,6 +15,7 @@
     "db:query": "node --env-file=.dev.vars scripts/query.ts",
     "db:seed": "node --env-file=.dev.vars scripts/seed.ts",
     "embed": "node --env-file=.dev.vars scripts/embed.ts",
+    "eval:retrieval": "node --env-file-if-exists=.dev.vars scripts/retrieval-eval.ts",
     "db:role-password": "node --env-file=.dev.vars scripts/role-password.ts",
     "db:role-password:production": "node --env-file=.dev.vars scripts/role-password.ts production",
     "db:role-password:retailer": "node --env-file=.dev.vars scripts/role-password.ts retailer",

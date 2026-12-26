@@ -20,7 +20,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { forTenant, withDb } from "../src/db";
 import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL } from "../src/reports";
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../src/sales";
-import { FIND_PRODUCTS_SQL, OTHER_MODEL_SQL, SEARCH_POLICY_SQL } from "../src/search";
+import { FIND_PRODUCTS_SQL, OTHER_MODEL_SQL, SEARCH_POLICY_SQL } from "../src/search-sql";
 import { seedCompany } from "../scripts/seed-lib";
 import ordersSource from "../src/orders.ts?raw";
 import policiesSource from "../src/policies.ts?raw";
@@ -286,7 +286,7 @@ describe("5. every tool, as A", () => {
       expect(reply.result?.isError, calls[i]![0]).toBeFalsy();
       expect(JSON.stringify(reply.result), `${calls[i]![0]} ${JSON.stringify(calls[i]![1])}`).not.toMatch(MARKER);
     });
-  }, 60_000);
+  }, 180_000);
 
   it("list_orders pages through A's orders only", async () => {
     const seen: number[] = [];
@@ -299,7 +299,7 @@ describe("5. every tool, as A", () => {
     } while (cursor);
     const own = await asOwner(async (db) => (await db.query("select count(*)::int as n from orders where org_id = $1", [orgA])).rows[0].n);
     expect(seen).toHaveLength(own);
-  }, 60_000);
+  }, 180_000);
 
   it("B's customer and product get the SAME 'not found' as ones that don't exist anywhere", async () => {
     const order = (customer_email: string, product_name: string) =>
@@ -326,7 +326,7 @@ describe("5. every tool, as A", () => {
     const listB = await callTool(tokenA, "list_orders", { customer_email: B_EMAIL });
     const listNobody = await callTool(tokenA, "list_orders", { customer_email: "nobody@nowhere.test" });
     expect(listB.result!.structuredContent).toEqual(listNobody.result!.structuredContent);
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("6. planted bugs: each check above can really fail", () => {

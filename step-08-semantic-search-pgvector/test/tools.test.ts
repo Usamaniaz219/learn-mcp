@@ -79,7 +79,7 @@ describe("the sales tools", () => {
       names.map((question: string) => callTool(seeded, "answer_business_question", { question, month: "2026-06" })),
     );
     replies.forEach((reply, i) => expect(reply.result?.isError, names[i]).toBeFalsy());
-  }, 60_000);
+  }, 180_000);
 
   it("price_changes shows the bottle sold at 1200 while today's price is 1500 (the copy kept on purpose)", async () => {
     const reply = await callTool(seeded, "answer_business_question", { question: "price_changes" });

@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { forTenant } from "../../src/db";
 import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL, encodeCursor } from "../../src/reports";
 import { testEmbedder, toVector } from "../../src/embed";
-import { FIND_PRODUCTS_SQL, SEARCH_POLICY_SQL } from "../../src/search";
+import { FIND_PRODUCTS_SQL, SEARCH_POLICY_SQL } from "../../src/search-sql";
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../../src/sales";
 import { BASE, addMember, browser, connect, decodePayload, refresh, signUpAndGetToken } from "../auth-helpers";
 import { callTool, rpc } from "../mcp-client";
@@ -224,7 +224,10 @@ describe("the quick copies in Workers KV", () => {
   it.each(DIRECTIONS)("%s -> %s: reading and changing settings never touches the victim's copy", async (from, to) => {
     const [attacker, victim] = [companies[from], companies[to]];
     const copy = () => env.SETTINGS_CACHE.get(`org:${victim.orgId}:settings`);
-    await callTool(victim.token, "get_company_settings", {}); // makes the copy, if it isn't there
+    // A fresh copy: an older one lives only 5 minutes and could run out in the
+    // middle of this test.
+    await env.SETTINGS_CACHE.delete(`org:${victim.orgId}:settings`);
+    expect((await callTool(victim.token, "get_company_settings", {})).result?.isError).toBeFalsy();
     const original = await copy();
     expect(original).toContain(String(victim.threshold)); // control: there is a copy to steal
     expect((await callTool(attacker.token, "get_company_settings", {})).result?.structuredContent?.sales_threshold).toBe(attacker.threshold);

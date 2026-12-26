@@ -11,6 +11,7 @@
       "@cloudflare/vitest-plugin/types"
     ],
     "strict": true,
+    "resolveJsonModule": true,
     "noEmit": true,
     "isolatedModules": true,
     "skipLibCheck": true,
@@ -23,6 +24,7 @@
     "scripts/migrate*.ts",
     "scripts/seed*.ts",
     "scripts/embed*.ts",
+    "scripts/*eval*.ts",
     "scripts/query.ts",
     ".cloudflare/types/**/*.d.ts"
   ]
