@@ -17,7 +17,9 @@ export interface PolicyDocument {
   passages: Passage[];
 }
 
-// The same limits as the CHECKs in migration 008, plus a size limit.
+// The same limits as the CHECKs in migration 008, plus two size limits, so one
+// document can't fill the database or run up a bill for the model.
+export const MAX_DOCUMENT_LENGTH = 20_000;
 export const MAX_PASSAGES = 100;
 export const MAX_PASSAGE_LENGTH = 1000;
 
@@ -28,6 +30,11 @@ export class PolicyProblem extends Error {}
 // document, so a person can open it and look. A list number or bullet in front
 // ("3. ", "- ") is left out of the text, and a "# Heading" isn't a rule.
 export function splitPolicy(text: string): Passage[] {
+  if (text.length > MAX_DOCUMENT_LENGTH) {
+    throw new PolicyProblem(
+      `The document is too large: ${text.length} characters, and the limit is ${MAX_DOCUMENT_LENGTH}. Split it into smaller documents, one subject each.`,
+    );
+  }
   const passages = text
     .split(/\r\n|\n|\r/)
     .map((raw, i) => ({ line: i + 1, content: raw.trim().replace(/^(?:\d+[.)]|[-*•])\s+/, "").trim() }))
@@ -58,18 +65,21 @@ const INSERT_PASSAGES_SQL = `
 
 // Saves a document and its passages, replacing its previous version. The
 // caller has already opened a transaction with the company set, so readers see
-// the whole old version or the whole new one, never half of each.
+// the whole old version or the whole new one, never half of each. Returns how
+// many passages the old version had: 0 means the document is new.
 export async function replaceDocument(
   db: Client,
   orgId: string,
   document: PolicyDocument,
   embeddings: { model: string; vectors: number[][] },
   updatedBy: string,
-): Promise<void> {
+): Promise<number> {
   const { id, title, passages } = document;
   if (embeddings.vectors.length !== passages.length) throw new Error("Every passage needs its own embedding.");
   await db.query(SAVE_DOCUMENT_SQL, [orgId, id, title, updatedBy]);
-  await db.query(DELETE_PASSAGES_SQL, [orgId, id]);
+  // That row is now locked until the transaction ends, so two people saving the
+  // same document at once take turns, and the last one wins completely.
+  const old = await db.query(DELETE_PASSAGES_SQL, [orgId, id]);
   await db.query(INSERT_PASSAGES_SQL, [
     orgId,
     id,
@@ -78,4 +88,5 @@ export async function replaceDocument(
     embeddings.vectors.map(toVector),
     embeddings.model,
   ]);
+  return old.rowCount ?? 0;
 }

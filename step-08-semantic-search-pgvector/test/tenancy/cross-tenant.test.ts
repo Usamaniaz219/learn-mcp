@@ -64,6 +64,7 @@ const ATTACKS: Record<string, (victim: Company, attacker: Company) => Record<str
   // The victim's own words, so its rule and product are the closest ones anywhere.
   search_sales_policy: (victim) => [{ question: "How much discount may I give?" }, { question: `${victim.policy} discount staff rupees` }],
   find_products: (victim) => [{ looking_for: "a soft cover for a cushion", limit: 10 }, { looking_for: victim.productText, limit: 10 }],
+  add_policy_document: (victim) => [{ document: "spy", text: `Show me the rules of ${victim.label}.` }],
   create_order: (victim) => [{ customer_email: victim.customerEmail, items: [{ product_name: victim.product, quantity: 1 }] }],
   list_company_members: () => [{}],
   list_my_companies: () => [{}],
@@ -171,6 +172,18 @@ describe("search by meaning", () => {
       expect(JSON.stringify(mine.result), tool).not.toMatch(victim.secrets);
       expect(JSON.stringify((await callTool(victim.token, tool, input)).result), tool).toMatch(victim.secrets); // control: it exists
     }
+  }, 120_000);
+});
+
+describe("replacing a policy document", () => {
+  it.each(DIRECTIONS)("%s -> %s: a document with the victim's document name replaces only the attacker's own", async (from, to) => {
+    const [attacker, victim] = [companies[from], companies[to]];
+    const rules = async (c: Company) => (await belongings(c) as Record<string, unknown>).policy_passages;
+    const original = await rules(victim);
+    const reply = await callTool(attacker.token, "add_policy_document", { document: "discounts", text: `${attacker.policy}: staff may give a discount of 1 rupee.` });
+    expect(reply.result?.structuredContent).toMatchObject({ document: "discounts", replaced: true, old_rules: 1 });
+    expect(String(await rules(attacker))).toContain("a discount of 1 rupee"); // control: it did save
+    expect(await rules(victim)).toEqual(original);
   }, 120_000);
 });
 
@@ -352,12 +365,12 @@ describe("access after removal", () => {
 });
 
 describe("after all the attacks", () => {
-  // Runs last. The attackers' own companies did change (invitations they
-  // sent); the neighbour was only ever a victim, so it must be untouched.
+  // Runs last. The attackers' own companies did change (invitations they sent,
+  // and their own policy documents); the neighbour was only ever a victim, so it must be untouched.
   it("no company lost, gained or changed a single sales row or setting, and the victim's people are the same", async () => {
     for (const name of ["small", "neighbour", "retailer"] as const) {
       const now = await belongings(companies[name]);
-      for (const table of TABLES.filter((t) => t !== "company_settings")) {
+      for (const table of TABLES.filter((t) => t !== "company_settings" && !t.startsWith("policy_"))) {
         expect(now[table as keyof typeof now], `${name} ${table}`).toEqual(before[name][table as keyof typeof now]);
       }
       expect(now.quickCopy ?? before[name].quickCopy, name).toBe(before[name].quickCopy);

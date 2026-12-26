@@ -9,6 +9,7 @@
 //      handing that one over invites a confident wrong answer.
 import { UserFacingError, forTenant, type DbEnv } from "./db";
 import { EMBEDDING_MODEL, TEST_MODEL, embedderFor, toVector } from "./embed";
+import { replaceDocument, splitPolicy, titleFrom } from "./policies";
 import type { TenantContext } from "./tenant";
 
 type SearchEnv = DbEnv & Parameters<typeof embedderFor>[0];
@@ -24,7 +25,7 @@ export const THRESHOLDS: Record<string, { policy: number; product: number }> = {
 // How many policy passages a search returns at most.
 export const TOP_PASSAGES = 3;
 
-// The question's numbers could not be made. Nothing was searched.
+// The model gave no numbers, or the saved ones can't be used. Nothing was done.
 export class SearchUnavailable extends UserFacingError {}
 
 // <=> is pgvector's cosine distance: 0 = same direction, so the nearest rows
@@ -71,6 +72,18 @@ export interface ProductMatch {
   similarity: number;
 }
 
+// Texts into numbers, always before the database is opened, so no connection
+// waits while the model works. The model's own error goes to the log only.
+export async function numbersFor(env: SearchEnv, tenant: Pick<TenantContext, "orgId">, texts: string[]) {
+  const embedder = embedderFor(env);
+  try {
+    return { model: embedder.model, vectors: await embedder.embed(texts) };
+  } catch (err) {
+    console.error("embedding failed", { org: tenant.orgId, reason: (err as Error).message });
+    throw new SearchUnavailable("The search model didn't answer, so nothing was done. Try again in a few seconds.");
+  }
+}
+
 async function search<Match extends { similarity: number }>(
   env: SearchEnv,
   tenant: TenantContext,
@@ -79,22 +92,17 @@ async function search<Match extends { similarity: number }>(
   question: string,
   limit: number,
 ): Promise<Match[]> {
-  const embedder = embedderFor(env);
-  // Before the database: no connection waits while the model works.
-  const [numbers] = await embedder.embed([question]).catch((err: Error) => {
-    console.error("embedding failed", { org: tenant.orgId, reason: err.message });
-    throw new SearchUnavailable("The search model didn't answer, so nothing was searched. Try again in a few seconds.");
-  });
+  const { model, vectors } = await numbersFor(env, tenant, [question]);
   const rows = await forTenant(env, tenant, async (db) => {
-    const found = (await db.query<Match>(sql, [tenant.orgId, toVector(numbers!), embedder.model, limit])).rows;
+    const found = (await db.query<Match>(sql, [tenant.orgId, toVector(vectors[0]!), model, limit])).rows;
     // Nothing at all may mean that the rows were made by another model.
     // Saying "not covered" then would be wrong, so say what is really the matter.
-    if (found.length === 0 && (await db.query(OTHER_MODEL_SQL[kind], [tenant.orgId, embedder.model])).rowCount) {
+    if (found.length === 0 && (await db.query(OTHER_MODEL_SQL[kind], [tenant.orgId, model])).rowCount) {
       throw new SearchUnavailable("The search needs an update before it can answer: Stockroom must run its embed command again for this company.");
     }
     return found;
   });
-  const threshold = THRESHOLDS[embedder.model]![kind];
+  const threshold = THRESHOLDS[model]![kind];
   return rows.filter((r) => r.similarity >= threshold).map((r) => ({ ...r, similarity: Math.round(r.similarity * 1000) / 1000 }));
 }
 
@@ -103,3 +111,13 @@ export const searchPolicy = (env: SearchEnv, tenant: TenantContext, question: st
 
 export const findProducts = (env: SearchEnv, tenant: TenantContext, description: string, limit: number) =>
   search<ProductMatch>(env, tenant, "product", FIND_PRODUCTS_SQL, description, limit);
+
+// Adds a policy document, or replaces its previous version. The caller must
+// already have checked that this user is an admin. A PolicyProblem (too large,
+// no rules) is thrown before the model or the database is used.
+export async function savePolicy(env: SearchEnv, tenant: TenantContext, input: { document: string; title?: string; text: string }) {
+  const document = { id: input.document, title: input.title ?? titleFrom(input.document), passages: splitPolicy(input.text) };
+  const embeddings = await numbersFor(env, tenant, document.passages.map((p) => p.content));
+  const oldRules = await forTenant(env, tenant, (db) => replaceDocument(db, tenant.orgId, document, embeddings, tenant.userId));
+  return { document: document.id, title: document.title, rules: document.passages.length, replaced: oldRules > 0, old_rules: oldRules };
+}

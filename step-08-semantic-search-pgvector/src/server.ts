@@ -3,7 +3,8 @@
 // share it (see test/stateless.test.ts).
 //
 // Step 8 adds search by meaning (src/search.ts): search_sales_policy, which
-// cites a document and line or abstains, and find_products.
+// cites a document and line or abstains, find_products, and the admins'
+// add_policy_document.
 //
 // Step 7: the factory receives one tenant context (src/tenant.ts), resolved once
 // per request from the verified token, and hands it to every tool.
@@ -46,7 +47,8 @@ import {
 import type { createAuth } from "./auth";
 import { INVITATION_DAYS, MemberProblem, inviteMember, myCompanies, removeMember } from "./members";
 import { readSettings, saveSettings, settingsSchema, type Settings } from "./settings";
-import { SearchUnavailable, TOP_PASSAGES, findProducts, searchPolicy } from "./search";
+import { MAX_DOCUMENT_LENGTH, MAX_PASSAGES, MAX_PASSAGE_LENGTH, PolicyProblem } from "./policies";
+import { SearchUnavailable, TOP_PASSAGES, findProducts, savePolicy, searchPolicy } from "./search";
 import type { TenantContext } from "./tenant";
 import { logToolCalls } from "./tool-log";
 
@@ -579,6 +581,48 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
         content: [{ type: "text" as const, text: `Saved. The settings are now:\n${settingsText(settings)}` }],
         structuredContent: { ...settings },
       };
+    },
+  );
+
+  // ---- add_policy_document ------------------------------------------------
+  server.registerTool(
+    "add_policy_document",
+    {
+      title: "Add or replace a policy document (admins only)",
+      description:
+        `Save a policy document for the user's company, so search_sales_policy can find its rules. Only company admins may use this. Write ONE rule per line: each line becomes one rule that can be cited by its line number. At most ${MAX_PASSAGES} rules, ${MAX_PASSAGE_LENGTH} characters in a rule and ${MAX_DOCUMENT_LENGTH} in the document.\n` +
+        "If the company already has a document with this name, the new text REPLACES the whole old version, which can't be brought back: to change one rule, send the full document again. Use the document names that search_sales_policy returns. Use only rules the user gave you, in their words: never invent or improve a rule. Show the user the document name and the numbered rules, and get their yes first.",
+      inputSchema: z.strictObject({
+        document: z
+          .string()
+          .trim()
+          .max(60)
+          .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use small letters, digits and single hyphens, such as credit-terms.")
+          .describe("The document's short name, such as returns or credit-terms. The same name replaces the old version."),
+        title: z.string().trim().min(1).max(120).optional().describe("Optional: the title shown in citations. Leave out to make it from the name (credit-terms becomes Credit terms)."),
+        // No .max() here: the size check in src/policies.ts gives a clearer message.
+        text: z.string().min(1).describe("The rules, one per line."),
+      }),
+      outputSchema: z.object({ document: z.string(), title: z.string(), rules: z.number(), replaced: z.boolean(), old_rules: z.number() }),
+      // Replacing deletes the old version (destructive); the same call twice
+      // leaves the same document (idempotent).
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      if (tenant.role !== "admin") return adminsOnly("add policy documents");
+      try {
+        const saved = await savePolicy(env, tenant, input);
+        const how = saved.replaced ? `replacing the old version (${saved.old_rules} rule(s))` : "as a new document";
+        return {
+          content: [{ type: "text" as const, text: `Saved ${saved.title} (${saved.document}) with ${saved.rules} rule(s), ${how}. search_sales_policy finds them from now on.` }],
+          structuredContent: saved,
+        };
+      } catch (err) {
+        if (err instanceof PolicyProblem) return toolError(`${err.message} Nothing was saved.`);
+        if (err instanceof SearchUnavailable) return toolError(err.message);
+        if (err instanceof DatabaseError) return toolError(`${err.message} The document was not saved.`);
+        throw err;
+      }
     },
   );
 
