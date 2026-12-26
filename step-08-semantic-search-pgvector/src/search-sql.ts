@@ -47,3 +47,9 @@ export const OTHER_MODEL_SQL = {
   policy: "select 1 from policy_passages where org_id = $1 and embedding_model <> $2 limit 1",
   product: "select 1 from products where org_id = $1 and embedding_model <> $2 limit 1",
 };
+
+// Run before a search, for its transaction only. The vector index (migration
+// 009) holds every company's rows, and row-level security drops the others
+// AFTER the index has picked its 40 nearest. This makes the index keep reading
+// until enough of the caller's own rows are found, in exact order.
+export const KEEP_LOOKING_SQL = "select set_config('hnsw.iterative_scan', 'strict_order', true)";

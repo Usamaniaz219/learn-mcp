@@ -10,7 +10,7 @@
 import { UserFacingError, forTenant, type DbEnv } from "./db";
 import { embedderFor, toVector } from "./embed";
 import { replaceDocument, splitPolicy, titleFrom } from "./policies";
-import { FIND_PRODUCTS_SQL, OTHER_MODEL_SQL, SEARCH_POLICY_SQL, THRESHOLDS, TOP_PASSAGES } from "./search-sql";
+import { FIND_PRODUCTS_SQL, KEEP_LOOKING_SQL, OTHER_MODEL_SQL, SEARCH_POLICY_SQL, THRESHOLDS, TOP_PASSAGES } from "./search-sql";
 import type { TenantContext } from "./tenant";
 
 type SearchEnv = DbEnv & Parameters<typeof embedderFor>[0];
@@ -56,6 +56,7 @@ async function search<Match extends { similarity: number }>(
 ): Promise<Match[]> {
   const { model, vectors } = await numbersFor(env, tenant, [question]);
   const rows = await forTenant(env, tenant, async (db) => {
+    await db.query(KEEP_LOOKING_SQL);
     const found = (await db.query<Match>(sql, [tenant.orgId, toVector(vectors[0]!), model, limit])).rows;
     // Nothing at all may mean that the rows were made by another model.
     // Saying "not covered" then would be wrong, so say what is really the matter.

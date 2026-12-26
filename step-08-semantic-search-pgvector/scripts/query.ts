@@ -40,7 +40,9 @@ try {
     await db.query("savepoint s");
     try {
       const result = await db.query(sql);
-      if (result.command === "SELECT") {
+      if (result.command === "EXPLAIN") {
+        for (const row of result.rows) console.log(row["QUERY PLAN"]);
+      } else if (result.command === "SELECT") {
         if (result.rows.length) console.table(result.rows);
         else console.log("(no rows)");
       } else {

@@ -8,7 +8,7 @@
 import type pg from "pg";
 import { toVector, type Embedder } from "../src/embed.ts";
 import { replaceDocument, type PolicyDocument } from "../src/policies.ts";
-import { FIND_PRODUCTS_SQL, SEARCH_POLICY_SQL, THRESHOLDS, TOP_PASSAGES } from "../src/search-sql.ts";
+import { FIND_PRODUCTS_SQL, KEEP_LOOKING_SQL, SEARCH_POLICY_SQL, THRESHOLDS, TOP_PASSAGES } from "../src/search-sql.ts";
 import { DEMO_ORG } from "./seed-lib.ts";
 
 export interface Question {
@@ -31,6 +31,7 @@ const setCompany = (db: pg.Client, org: string) => db.query("select set_config('
 async function thenUndo<T>(db: pg.Client, work: () => Promise<T>): Promise<T> {
   await db.query("begin");
   try {
+    await db.query(KEEP_LOOKING_SQL);
     return await work();
   } finally {
     await db.query("rollback");
