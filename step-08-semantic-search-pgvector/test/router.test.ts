@@ -212,7 +212,7 @@ describe("every tenant database is built the same way", () => {
   it("same migrations, same role, same policies, but really different databases", async () => {
     const [first, ...others] = await Promise.all(DATABASES.map(picture));
     expect(first!.same.role).toEqual([{ u: "stockroom_app", rolbypassrls: false, rolsuper: false }]);
-    expect(first!.same.guards.filter((g) => g.relforcerowsecurity)).toHaveLength(6);
+    expect(first!.same.guards.filter((g) => g.relforcerowsecurity)).toHaveLength(8);
     expect(others.length).toBeGreaterThan(0);
     for (const other of others) {
       expect(other.same).toEqual(first!.same);

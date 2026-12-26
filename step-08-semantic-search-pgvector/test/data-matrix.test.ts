@@ -27,7 +27,9 @@ import { decodePayload, signUpAndGetToken } from "./auth-helpers";
 import { callTool } from "./mcp-client";
 import { asOwner } from "./owner-db";
 
-const TABLES = ["categories", "customers", "products", "orders", "order_items", "company_settings"] as const;
+const TABLES = ["categories", "customers", "products", "orders", "order_items", "company_settings", "policy_documents", "policy_passages"] as const;
+// A list of 1,024 numbers, for rows whose meaning doesn't matter.
+const ANY_VECTOR = "array_fill(1::real, array[1024])::vector";
 const MARKER = /only-in-b/i;
 const B_EMAIL = "only-in-b@b-company.test";
 const B_PRODUCT = "Only-In-B Widget";
@@ -49,6 +51,12 @@ beforeAll(async () => {
       await db.query("begin");
       await db.query("select set_config('app.tenant_id', $1, true)", [org]);
       await db.query("insert into company_settings (org_id, updated_by) values ($1, 'test')", [org]);
+      // Migration 008's tables: one policy document with one rule each.
+      await db.query("insert into policy_documents (org_id, document_id, title, updated_by) values ($1, 'discounts', 'Discounts', 'test')", [org]);
+      await db.query(
+        `insert into policy_passages (org_id, document_id, line, content, embedding, embedding_model) values ($1, 'discounts', 1, $2, ${ANY_VECTOR}, 'test')`,
+        [org, org === orgB ? "Only-In-B discount rule." : "A's discount rule."],
+      );
       await db.query("commit");
     }
     // Rows only B has, so any leak to A is easy to spot.
@@ -96,6 +104,8 @@ const foreignRow = (org: string): Record<(typeof TABLES)[number], [string, unkno
   orders: ["insert into orders (org_id, order_id, customer_id, ordered_at) values ($1, 9001, 2, current_date)", [org]],
   order_items: ["insert into order_items (org_id, order_id, product_id, quantity, unit_price) values ($1, 1001, 9001, 1, 1)", [org]],
   company_settings: ["insert into company_settings (org_id, updated_by) values ($1, 'planted')", [org]],
+  policy_documents: ["insert into policy_documents (org_id, document_id, title, updated_by) values ($1, 'planted', 'Planted', 'x')", [org]],
+  policy_passages: [`insert into policy_passages (org_id, document_id, line, content, embedding, embedding_model) values ($1, 'discounts', 99, 'Planted', ${ANY_VECTOR}, 'test')`, [org]],
 });
 
 // THE WRITE CHECK of the matrix: acting as A, every attempt to write a row
@@ -399,7 +409,7 @@ describe("7. the query check: every fixed query filters on the company by itself
   }, 300_000);
 
   it("every SQL text in the code that touches a sales table filters on org_id = $1 (a search of the queries themselves)", () => {
-    const business = /\b(from|join|into|update)\s+(categories|customers|products|orders|order_items|company_settings)\b/i;
+    const business = /\b(from|join|into|update)\s+(categories|customers|products|orders|order_items|company_settings|policy_documents|policy_passages)\b/i;
     const missing: string[] = [];
     // The finished queries the read tools run, as the code builds them.
     const built: Record<string, string> = {

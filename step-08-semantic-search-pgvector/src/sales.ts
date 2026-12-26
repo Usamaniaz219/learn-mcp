@@ -153,7 +153,10 @@ export const QUESTION_NAMES = Object.keys(QUESTIONS) as [QuestionName, ...Questi
 export const BUSINESS_TABLES = ["categories", "customers", "products", "orders", "order_items"];
 
 export const SCHEMA_COLUMNS_SQL = `
-  select table_name, column_name, data_type, is_nullable = 'NO' as required
+  select table_name, column_name,
+         -- A type from an extension shows as USER-DEFINED; give its real name (vector).
+         case data_type when 'USER-DEFINED' then udt_name else data_type end as data_type,
+         is_nullable = 'NO' as required
     from information_schema.columns
    where table_schema = 'public' and table_name = any($1)
    order by table_name, ordinal_position`;

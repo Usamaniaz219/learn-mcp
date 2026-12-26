@@ -38,7 +38,7 @@ const DIRECTIONS: [Name, Name][] = [
   ["retailer", "small"],
 ];
 
-const TABLES = ["categories", "customers", "products", "orders", "order_items", "company_settings"];
+const TABLES = ["categories", "customers", "products", "orders", "order_items", "company_settings", "policy_documents", "policy_passages"];
 type Reply = Awaited<ReturnType<typeof callTool>>;
 const refused = (r: Reply) => r.error !== undefined || r.result?.isError === true;
 const message = (r: Reply) => r.result?.content[0]?.text ?? r.error?.message ?? "";

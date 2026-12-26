@@ -4,12 +4,14 @@ import type pg from "pg";
 
 export const DEMO_ORG = "demo-company";
 
+// (Products come with their description but without its embedding: `npm run
+// embed` makes that afterwards.)
 // The five tables in an order that respects the foreign keys: a row is copied
 // only after the row it points to.
 const TABLES: Record<string, string[]> = {
   categories: ["category_id", "name"],
   customers: ["customer_id", "name", "email", "city"],
-  products: ["product_id", "category_id", "name", "list_price"],
+  products: ["product_id", "category_id", "name", "list_price", "description"],
   orders: ["order_id", "customer_id", "ordered_at"],
   order_items: ["order_id", "product_id", "quantity", "unit_price"],
 };

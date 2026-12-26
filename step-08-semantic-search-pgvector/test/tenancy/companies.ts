@@ -21,6 +21,7 @@ export interface Company {
   customer: string;
   customerEmail: string;
   product: string;
+  policy: string; // the text of its one policy rule
   orderId: number;
   threshold: number;
   tenant: { orgId: string; tier: Tier; database: DatabaseName };
@@ -45,6 +46,7 @@ async function makeCompany(label: string, n: number, enterprise: boolean): Promi
     customer: `Secret-Customer-${label}`,
     customerEmail: `secret-customer@${label}.test`,
     product: `Secret-Product-${label}`,
+    policy: `Secret-Policy-${label}`,
     orderId: 900_000 + n,
     threshold: 777_000 + n,
     tenant: enterprise
@@ -60,13 +62,20 @@ async function makeCompany(label: string, n: number, enterprise: boolean): Promi
     await db.query("update products set name = $2 where org_id = $1 and product_id = 1", [org, company.product]);
     await db.query("insert into orders (org_id, order_id, customer_id, ordered_at) values ($1, $2, 1, '2026-12-01')", [org, company.orderId]);
     await db.query("insert into order_items (org_id, order_id, product_id, quantity, unit_price) values ($1, $2, 1, 1, 1000)", [org, company.orderId]);
+    // One policy rule only this company has (migration 008).
+    await db.query("insert into policy_documents (org_id, document_id, title, updated_by) values ($1, 'discounts', 'Discounts', 'test')", [org]);
+    await db.query(
+      `insert into policy_passages (org_id, document_id, line, content, embedding, embedding_model)
+       values ($1, 'discounts', 1, $2, array_fill(1::real, array[1024])::vector, 'test')`,
+      [org, company.policy],
+    );
     await db.query("commit");
   });
   // Its settings, saved and then read once, so a quick copy sits in KV too.
   await callTool(token, "update_company_settings", { sales_threshold: company.threshold });
   await callTool(token, "get_company_settings", {});
 
-  const words = [org, sub, `Boss-${label}`, adminEmail, company.customer, company.customerEmail, company.product, company.orderId, company.threshold];
+  const words = [org, sub, `Boss-${label}`, adminEmail, company.customer, company.customerEmail, company.product, company.policy, company.orderId, company.threshold];
   const secrets = new RegExp(words.map((w) => `\\b${String(w).replace(/[.]/g, "\\.")}\\b`).join("|"), "i");
   return { ...company, secrets };
 }
@@ -84,7 +93,7 @@ export async function makeCompanies() {
 export async function belongings(c: Company) {
   const rows = await c.asOwner(async (db) => {
     const all: Record<string, unknown> = {};
-    for (const table of ["categories", "customers", "products", "orders", "order_items", "company_settings"]) {
+    for (const table of ["categories", "customers", "products", "orders", "order_items", "company_settings", "policy_documents", "policy_passages"]) {
       all[table] = (await db.query(`select coalesce(json_agg(t order by t::text), '[]')::text as rows from ${table} t where org_id = $1`, [c.orgId])).rows[0].rows;
     }
     return all;

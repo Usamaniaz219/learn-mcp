@@ -35,6 +35,8 @@ describe("the sales tools", () => {
     const tables = reply.result!.structuredContent!.tables as { table: string; rules: string[] }[];
     expect(tables.map((t) => t.table)).toEqual(["categories", "customers", "products", "orders", "order_items"]);
     const items = tables.find((t) => t.table === "order_items")!;
+    // Step 8's embedding column shows its real type, not "USER-DEFINED".
+    expect(JSON.stringify(tables)).toContain('{"name":"description_embedding","type":"vector","required":false}');
     expect(items.rules).toContain("PRIMARY KEY (org_id, order_id, product_id)");
     expect(items.rules.some((r) => r.includes("CHECK ((quantity > 0))"))).toBe(true);
     expect(reply.result!.content[0]!.text).not.toMatch(/Bilal/); // shape only, no rows
