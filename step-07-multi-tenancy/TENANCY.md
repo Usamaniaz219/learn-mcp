@@ -161,7 +161,21 @@ The suite makes three companies: **small** and **neighbour** on the shared tier,
 
 **Can these tests fail?** Yes. We broke the code on purpose in four ways, two at a time, and the suite failed each time: a KV key without the company, a member list without its company filter, no membership check, and no row-level security on `customers`. A control test also runs the torn queries as a database role that skips row-level security, and there the neighbour's rows do leak.
 
-**What the tests don't cover:** they run on a test copy, not on the deployed server. Prompt 8 checks the deployed one by hand.
+**What the tests don't cover:** they run on a test copy, not on the deployed server. So we checked that one by hand.
+
+### The deployed server, checked by hand
+
+Done on 25 December 2026, logs read on 26 December. Ali owns a small shop on the shared tier and connects with Claude. Sara owns a retailer on the enterprise tier and connects with ChatGPT.
+
+| Check | Result |
+| --- | --- |
+| Both create an order | Each company has its own order 1112: Ali's for Omar Siddiqui, Sara's for Mariam Iqbal |
+| Ali asks for Sara's order 1113 | Not found (`claude.png`) |
+| Sara asks for Ali's data | Nothing of his (`chatgpt.png`, `chatgpt-orders.png`) |
+| Each sets a sales threshold | Ali's stays 100,000 and Sara's 5,000,000 |
+| Sara invites Ali as a member | He sees her company's orders after reconnecting and choosing it (`claude-member.png`) |
+| Ali, as a member there, tries to change the currency | Refused: only an admin can |
+| Which database each company used | Ali's company made 10 tool calls and Sara's 23. The logs count 10 on `HYPERDRIVE` and 23 on `HYPERDRIVE_RETAILER`. An opened line shows Sara's company with `HYPERDRIVE_RETAILER` (`logs.png`) |
 
 ## 8. Known limits
 
