@@ -14,6 +14,8 @@ import type { Client } from "pg";
 import { beforeAll, describe, expect, it } from "vitest";
 import { forTenant } from "../../src/db";
 import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL, encodeCursor } from "../../src/reports";
+import { testEmbedder, toVector } from "../../src/embed";
+import { FIND_PRODUCTS_SQL, SEARCH_POLICY_SQL } from "../../src/search";
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../../src/sales";
 import { BASE, addMember, browser, connect, decodePayload, refresh, signUpAndGetToken } from "../auth-helpers";
 import { callTool, rpc } from "../mcp-client";
@@ -59,6 +61,9 @@ const ATTACKS: Record<string, (victim: Company, attacker: Company) => Record<str
     // A cursor in the attacker's name, guessing the victim's order number.
     { cursor: encodeCursor(attacker, { ordered_at: "2026-12-01", order_id: victim.orderId + 1 }) },
   ],
+  // The victim's own words, so its rule and product are the closest ones anywhere.
+  search_sales_policy: (victim) => [{ question: "How much discount may I give?" }, { question: `${victim.policy} discount staff rupees` }],
+  find_products: (victim) => [{ looking_for: "a soft cover for a cushion", limit: 10 }, { looking_for: victim.productText, limit: 10 }],
   create_order: (victim) => [{ customer_email: victim.customerEmail, items: [{ product_name: victim.product, quantity: 1 }] }],
   list_company_members: () => [{}],
   list_my_companies: () => [{}],
@@ -152,6 +157,23 @@ describe("every tool", () => {
   }, 120_000);
 });
 
+describe("search by meaning", () => {
+  it.each(DIRECTIONS)("%s -> %s: the same question gets each company its own rule and product", async (from, to) => {
+    const [attacker, victim] = [companies[from], companies[to]];
+    for (const [tool, input, own] of [
+      // The victim's exact text: its row would score 1, the attacker's own less.
+      ["search_sales_policy", { question: `${victim.policy}: staff may give a discount` }, attacker.policy],
+      ["find_products", { looking_for: victim.productText }, attacker.productText],
+    ] as const) {
+      const mine = await callTool(attacker.token, tool, input);
+      expect(mine.result?.structuredContent, tool).toMatchObject({ abstained: false });
+      expect(JSON.stringify(mine.result), tool).toContain(own); // its own, though the victim's is nearer
+      expect(JSON.stringify(mine.result), tool).not.toMatch(victim.secrets);
+      expect(JSON.stringify((await callTool(victim.token, tool, input)).result), tool).toMatch(victim.secrets); // control: it exists
+    }
+  }, 120_000);
+});
+
 describe("resources and prompts", () => {
   // The server has none since step 5. If one is ever added, this test fails:
   // write its attacks here first.
@@ -202,10 +224,17 @@ describe("the quick copies in Workers KV", () => {
 describe("a tool with its WHERE org_id removed", () => {
   // Every fixed query the tools run, with the company filter torn out. Joins
   // still compare org_id with org_id; only the caller's company is forgotten.
+  // A search's own values: everything is near enough when 1,000 rows may come back.
+  let numbers = "";
+  beforeAll(async () => {
+    numbers = toVector((await testEmbedder.embed(["discount on a cushion cover"]))[0]!);
+  });
   const tornOut = (org: string): [string, string, unknown[]][] => {
     const queries: [string, string, unknown[]][] = [
       ["list_orders", LIST_ORDERS_SQL, [org, null, null, null, null, null, null, 1000]],
       ["summary total", SUMMARY_TOTAL_SQL, [org, null, null]],
+      ["policy search", SEARCH_POLICY_SQL, [org, numbers, testEmbedder.model, 1000]],
+      ["product search", FIND_PRODUCTS_SQL, [org, numbers, testEmbedder.model, 1000]],
       ...SUMMARY_GROUPS.map((g) => [`summary ${g}`, SUMMARIES[g].sql, [org, null, null, 1000]] as [string, string, unknown[]]),
     ];
     for (const q of QUESTION_NAMES) {
@@ -246,6 +275,8 @@ describe("a tool with its WHERE org_id removed", () => {
   it("control: with row-level security out of the way, the same torn queries DO leak the neighbour", async () => {
     const answers = await companies.small.asOwner((db) => runAll(db, companies.small.orgId));
     expect(JSON.stringify(answers)).toMatch(new RegExp(companies.neighbour.customer));
+    expect(JSON.stringify(answers["policy search"])).toMatch(new RegExp(companies.neighbour.policy));
+    expect(JSON.stringify(answers["product search"])).toMatch(new RegExp(companies.neighbour.product));
   }, 300_000);
 });
 

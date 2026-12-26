@@ -7,6 +7,7 @@
 // Each holds secrets that appear nowhere else, so any leak is easy to spot.
 import { env } from "cloudflare:workers";
 import { seedCompany } from "../../scripts/seed-lib";
+import { TEST_MODEL, testEmbedder, toVector } from "../../src/embed";
 import type { DatabaseName, Tier } from "../../src/tenant-databases";
 import { decodePayload, signUpAndGetToken } from "../auth-helpers";
 import { callTool } from "../mcp-client";
@@ -21,7 +22,8 @@ export interface Company {
   customer: string;
   customerEmail: string;
   product: string;
-  policy: string; // the text of its one policy rule
+  policy: string; // a word in its one policy rule
+  productText: string; // the description of that product
   orderId: number;
   threshold: number;
   tenant: { orgId: string; tier: Tier; database: DatabaseName };
@@ -47,6 +49,7 @@ async function makeCompany(label: string, n: number, enterprise: boolean): Promi
     customerEmail: `secret-customer@${label}.test`,
     product: `Secret-Product-${label}`,
     policy: `Secret-Policy-${label}`,
+    productText: `Secret-Description-${label}: a soft cover for a cushion.`,
     orderId: 900_000 + n,
     threshold: 777_000 + n,
     tenant: enterprise
@@ -54,20 +57,25 @@ async function makeCompany(label: string, n: number, enterprise: boolean): Promi
       : ({ orgId: org, tier: "shared", database: "HYPERDRIVE" } as const),
     asOwner: enterprise ? asRetailerOwner : asOwner,
   };
+  const policyRule = `${company.policy}: staff may give a discount of up to ${n} rupees.`;
+  const [ruleNumbers, productNumbers] = await testEmbedder.embed([policyRule, company.productText]);
   await company.asOwner(async (db) => {
     await seedCompany(db, org);
     await db.query("begin");
     await db.query("select set_config('app.tenant_id', $1, true)", [org]);
     await db.query("update customers set name = $2, email = $3 where org_id = $1 and customer_id = 1", [org, company.customer, company.customerEmail]);
     await db.query("update products set name = $2 where org_id = $1 and product_id = 1", [org, company.product]);
+    await db.query("update products set description = $2, description_embedding = $3::vector, embedding_model = $4 where org_id = $1 and product_id = 1", [
+      org, company.productText, toVector(productNumbers!), TEST_MODEL,
+    ]);
     await db.query("insert into orders (org_id, order_id, customer_id, ordered_at) values ($1, $2, 1, '2026-12-01')", [org, company.orderId]);
     await db.query("insert into order_items (org_id, order_id, product_id, quantity, unit_price) values ($1, $2, 1, 1, 1000)", [org, company.orderId]);
     // One policy rule only this company has (migration 008).
     await db.query("insert into policy_documents (org_id, document_id, title, updated_by) values ($1, 'discounts', 'Discounts', 'test')", [org]);
     await db.query(
       `insert into policy_passages (org_id, document_id, line, content, embedding, embedding_model)
-       values ($1, 'discounts', 1, $2, array_fill(1::real, array[1024])::vector, 'test')`,
-      [org, company.policy],
+       values ($1, 'discounts', 1, $2, $3::vector, $4)`,
+      [org, policyRule, toVector(ruleNumbers!), TEST_MODEL],
     );
     await db.query("commit");
   });
@@ -75,7 +83,7 @@ async function makeCompany(label: string, n: number, enterprise: boolean): Promi
   await callTool(token, "update_company_settings", { sales_threshold: company.threshold });
   await callTool(token, "get_company_settings", {});
 
-  const words = [org, sub, `Boss-${label}`, adminEmail, company.customer, company.customerEmail, company.product, company.policy, company.orderId, company.threshold];
+  const words = [org, sub, `Boss-${label}`, adminEmail, company.customer, company.customerEmail, company.product, company.policy, `Secret-Description-${label}`, company.orderId, company.threshold];
   const secrets = new RegExp(words.map((w) => `\\b${String(w).replace(/[.]/g, "\\.")}\\b`).join("|"), "i");
   return { ...company, secrets };
 }

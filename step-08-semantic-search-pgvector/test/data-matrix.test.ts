@@ -20,6 +20,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { forTenant, withDb } from "../src/db";
 import { LIST_ORDERS_SQL, SUMMARIES, SUMMARY_GROUPS, SUMMARY_TOTAL_SQL } from "../src/reports";
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../src/sales";
+import { FIND_PRODUCTS_SQL, OTHER_MODEL_SQL, SEARCH_POLICY_SQL } from "../src/search";
 import { seedCompany } from "../scripts/seed-lib";
 import ordersSource from "../src/orders.ts?raw";
 import policiesSource from "../src/policies.ts?raw";
@@ -416,6 +417,10 @@ describe("7. the query check: every fixed query filters on the company by itself
     const built: Record<string, string> = {
       list_orders: LIST_ORDERS_SQL,
       "summary total": SUMMARY_TOTAL_SQL,
+      "policy search": SEARCH_POLICY_SQL,
+      "product search": FIND_PRODUCTS_SQL,
+      "policies by another model": OTHER_MODEL_SQL.policy,
+      "products by another model": OTHER_MODEL_SQL.product,
       ...Object.fromEntries(SUMMARY_GROUPS.map((g) => [`summary ${g}`, SUMMARIES[g].sql])),
       ...Object.fromEntries(QUESTION_NAMES.map((q) => [`question ${q}`, QUESTIONS[q].sql])),
       ...Object.fromEntries(COMPARISON_NAMES.map((c) => [`comparison ${c}`, COMPARISONS[c].normalized])),

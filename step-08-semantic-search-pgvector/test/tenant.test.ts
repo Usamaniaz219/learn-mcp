@@ -106,6 +106,8 @@ describe("no tool takes a company or a user from its input", () => {
       compare_designs: { comparison: "customer_cities" },
       list_orders: {},
       get_sales_summary: { group_by: "month" },
+      search_sales_policy: { question: "How much discount?" },
+      find_products: { looking_for: "a cold bottle" },
       create_order: { customer_email: "x@y.test", items: [{ product_name: "Pen", quantity: 1 }] },
       list_company_members: {},
       list_my_companies: {},
