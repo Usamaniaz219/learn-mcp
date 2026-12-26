@@ -54,10 +54,10 @@ Prompt 6, per-company single sign-on (optional).
 
 ## Practice
 
-My answers:
+Practice: 1 D, 2 B, 3 A, 4 C, 5 B, 6 D, 7 C, 8 A, 9 B, 10 C, 11 A, 12 B, 13 D, 14 A, 15 D. Score: 15/15.
 
 ## Reflection
 
-- What I learned:
-- What was hard and how I got past it:
-- What I will learn next on my own:
+- What I learned: I learned about multi-tenancy and its implementation, and how to ensure security in shared database tables.
+- What was hard and how I got past it: Sara's order wasn't created. I found out that her own database had no sample data yet, and I added it.
+- What I will learn next on my own: Single sign-on, the part we skipped.
