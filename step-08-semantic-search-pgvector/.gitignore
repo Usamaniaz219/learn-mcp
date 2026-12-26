@@ -1,0 +1,3 @@
+# The Hyperdrive request written by `npm run db:role-password:production`.
+# It holds the stockroom_app password: never commit it, delete it once used.
+hyperdrive.json
