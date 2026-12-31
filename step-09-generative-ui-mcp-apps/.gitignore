@@ -1,3 +1,5 @@
 # The Hyperdrive request written by `npm run db:role-password:production`.
 # It holds the stockroom_app password: never commit it, delete it once used.
 hyperdrive.json
+# The packed screens, made by `npm run build:widgets` from widgets/.
+src/widgets-built/

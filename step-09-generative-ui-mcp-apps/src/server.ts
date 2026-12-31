@@ -2,6 +2,8 @@
 // Never move the McpServer to module level: concurrent requests would then
 // share it (see test/stateless.test.ts).
 //
+// Step 9 adds screens: React pages that open inside the chat (src/widgets.ts).
+//
 // Step 8 adds search by meaning (src/search.ts): search_sales_policy, which
 // cites a document and line or abstains, find_products, and the admins'
 // add_policy_document.
@@ -52,6 +54,7 @@ import { SearchUnavailable, findProducts, savePolicy, searchPolicy } from "./sea
 import { TOP_PASSAGES } from "./search-sql";
 import type { TenantContext } from "./tenant";
 import { logToolCalls } from "./tool-log";
+import { WIDGETS_EXTENSION, registerWidgets } from "./widgets";
 
 // A result row: column name -> a text, number or empty value.
 const rowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
@@ -90,12 +93,14 @@ const adminsOnly = (what: string) =>
 // a strict object, so an extra field such as org_id is refused, not ignored.
 // auth is Better Auth, whose database adapter the member tools write through.
 export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantContext, auth: ReturnType<typeof createAuth>): McpServer {
-  const server = new McpServer({
-    name: "learn-mcp-step-09",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    { name: "learn-mcp-step-09", version: "1.0.0" },
+    { capabilities: { extensions: WIDGETS_EXTENSION } },
+  );
   // Must come before the first registerTool: it adds one log line per call.
   logToolCalls(server, tenant, crypto.randomUUID());
+  // The screens' pages (src/widgets.ts).
+  registerWidgets(server);
 
   // ---- describe_schema ----------------------------------------------------
   server.registerTool(

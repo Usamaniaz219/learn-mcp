@@ -26,6 +26,7 @@
     "scripts/embed*.ts",
     "scripts/*eval*.ts",
     "scripts/query.ts",
+    "scripts/*widget*.ts",
     ".cloudflare/types/**/*.d.ts"
   ]
 }

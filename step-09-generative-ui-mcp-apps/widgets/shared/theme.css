@@ -1,0 +1,20 @@
+/* The host sends its own colours as --color-... variables. The second value in
+   each var() is ours, used only when the host sends none. */
+:root {
+  color-scheme: light dark;
+  --ink: var(--color-text-primary, light-dark(#1a1a18, #f2f1ec));
+  --quiet: var(--color-text-secondary, light-dark(#5c5b55, #b5b3aa));
+  --line: var(--color-border-primary, light-dark(#d9d7ce, #45443f));
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* See-through, so the screen takes the chat's own background. */
+  background: transparent;
+  color: var(--ink);
+  font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+}

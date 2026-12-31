@@ -18,6 +18,7 @@ import { testEmbedder, toVector } from "../../src/embed";
 import { FIND_PRODUCTS_SQL, SEARCH_POLICY_SQL } from "../../src/search-sql";
 import { COMPARISONS, COMPARISON_NAMES, QUESTIONS, QUESTION_NAMES, bind } from "../../src/sales";
 import { BASE, addMember, browser, connect, decodePayload, refresh, signUpAndGetToken } from "../auth-helpers";
+import { WIDGETS } from "../../src/widgets";
 import { callTool, rpc } from "../mcp-client";
 import { belongings, makeCompanies, type Company } from "./companies";
 
@@ -188,12 +189,27 @@ describe("replacing a policy document", () => {
 });
 
 describe("resources and prompts", () => {
-  // The server has none since step 5. If one is ever added, this test fails:
-  // write its attacks here first.
-  it("the server offers none, so there is nothing to attack", async () => {
-    for (const [method, field] of [["resources/list", "resources"], ["resources/templates/list", "resourceTemplates"], ["prompts/list", "prompts"]] as const) {
-      const reply = await rpc(companies.small.token, method, {});
-      expect(reply.result?.[field] ?? [], method).toEqual([]);
+  // The only resources are the screens' pages (src/widgets.ts). If another kind
+  // is ever added, this test fails: write its attacks here first.
+  it("the server offers only the screens' pages, the same list to every company", async () => {
+    const pages = Object.values(WIDGETS).map((w) => w.uri).sort();
+    for (const company of Object.values(companies)) {
+      const { result } = await rpc(company.token, "resources/list", {});
+      expect(result.resources.map((r: { uri: string }) => r.uri).sort()).toEqual(pages);
+      for (const [method, field] of [["resources/templates/list", "resourceTemplates"], ["prompts/list", "prompts"]] as const) {
+        const reply = await rpc(company.token, method, {});
+        expect(reply.result?.[field] ?? [], method).toEqual([]);
+      }
+    }
+  });
+
+  it("a page holds no company's data", async () => {
+    for (const { uri } of Object.values(WIDGETS)) {
+      const page = JSON.stringify((await rpc(companies.small.token, "resources/read", { uri }, uri)).result);
+      for (const company of Object.values(companies)) {
+        expect(page).not.toContain(company.orgId);
+        expect(page).not.toContain(company.policy);
+      }
     }
   });
 

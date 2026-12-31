@@ -1,0 +1,68 @@
+// The screens' pages: served at ui:// addresses, packed in one file, and the
+// same for every company, because a page never holds anyone's data.
+import { exports } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import { outsideFiles } from "../scripts/widget-check";
+import { WIDGETS } from "../src/widgets";
+import { BASE, signUpAndGetToken } from "./auth-helpers";
+import { rpc } from "./mcp-client";
+
+let small = "";
+let big = "";
+beforeAll(async () => {
+  small = await signUpAndGetToken("owner@widgets-small.test", "Small");
+  big = await signUpAndGetToken("owner@widgets-big.test", "Big");
+});
+
+const read = (token: string, uri: string) => rpc(token, "resources/read", { uri }, uri);
+
+describe("the screens", () => {
+  it("the server says that it offers screens", async () => {
+    const reply = await rpc(small, "server/discover", {});
+    expect(reply.result.capabilities.extensions["io.modelcontextprotocol/ui"]).toEqual({
+      mimeTypes: ["text/html;profile=mcp-app"],
+    });
+  });
+
+  for (const { uri, title } of Object.values(WIDGETS)) {
+    it(`${title}: is listed, and its page is one file that loads nothing from outside`, async () => {
+      const list = await rpc(small, "resources/list", {});
+      expect(list.result.resources.map((r: { uri: string }) => r.uri)).toContain(uri);
+
+      const page = (await read(small, uri)).result.contents[0];
+      expect(page.mimeType).toBe("text/html;profile=mcp-app");
+      expect(page.text).toContain('<div id="root">');
+      expect(outsideFiles(page.text)).toEqual([]);
+      // Nothing asks the host to open an outside address or a camera.
+      expect(page._meta?.ui?.csp).toBeUndefined();
+      expect(page._meta?.ui?.permissions).toBeUndefined();
+    });
+
+    it(`${title}: every company gets the same page`, async () => {
+      const [a, b] = await Promise.all([read(small, uri), read(big, uri)]);
+      expect(a.result.contents[0].text).toBe(b.result.contents[0].text);
+    });
+  }
+
+  it("a page isn't given to someone who isn't signed in", async () => {
+    const { uri } = WIDGETS.ordersTable;
+    const response = await exports.default!.fetch(`${BASE}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", host: "localhost:5173" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri } }),
+    });
+    expect(response.status).toBe(401);
+  });
+});
+
+describe("the check for outside files", () => {
+  it("finds scripts, styles, images and fonts that would have to be downloaded", () => {
+    expect(outsideFiles('<script type="module" src="https://cdn.example/react.js"></script>')).toEqual(["https://cdn.example/react.js"]);
+    expect(outsideFiles('<link rel="stylesheet" href="/theme.css">')).toEqual(["/theme.css"]);
+    expect(outsideFiles("<style>@font-face{src:url(https://fonts.example/a.woff2)}</style>")).toEqual(["https://fonts.example/a.woff2"]);
+  });
+
+  it("ignores what is already inside the page", () => {
+    expect(outsideFiles('<script>const help = "https://react.dev/errors/";</script><img src="data:image/png;base64,AA">')).toEqual([]);
+  });
+});
