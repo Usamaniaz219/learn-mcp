@@ -1,10 +1,24 @@
 /* The host sends its own colours as --color-... variables. The second value in
    each var() is ours, used only when the host sends none. */
 :root {
-  color-scheme: light dark;
-  --ink: var(--color-text-primary, light-dark(#1a1a18, #f2f1ec));
-  --quiet: var(--color-text-secondary, light-dark(#5c5b55, #b5b3aa));
-  --line: var(--color-border-primary, light-dark(#d9d7ce, #45443f));
+  color-scheme: light;
+  --ink: var(--color-text-primary, #1a1a18);
+  --quiet: var(--color-text-secondary, #5c5b55);
+  --line: var(--color-border-primary, #d9d7ce);
+  --hover: var(--color-background-secondary, #f3f2ec);
+  --alert: var(--color-text-danger, #a32a22);
+  --focus: var(--color-ring-primary, #2f62b5);
+}
+
+/* The host says light or dark, and useHostStyles writes it here as data-theme. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: var(--color-text-primary, #f2f1ec);
+  --quiet: var(--color-text-secondary, #b5b3aa);
+  --line: var(--color-border-primary, #45443f);
+  --hover: var(--color-background-secondary, #32312d);
+  --alert: var(--color-text-danger, #f0978f);
+  --focus: var(--color-ring-primary, #8db4f2);
 }
 
 * {
@@ -13,8 +27,43 @@
 
 body {
   margin: 0;
+  padding: 12px 16px;
   /* See-through, so the screen takes the chat's own background. */
   background: transparent;
   color: var(--ink);
-  font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+  font: 14px/1.45 var(--font-sans, system-ui, sans-serif);
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.message {
+  margin: 8px 0;
+  white-space: pre-line;
+}
+
+.message[role="alert"] {
+  color: var(--alert);
+}
+
+/* 44px high: easy to press with a thumb. */
+button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-md, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }

@@ -44,6 +44,13 @@ describe("the screens", () => {
     });
   }
 
+  it("list_orders points to the orders table, and only to a page that exists", async () => {
+    const { tools } = (await rpc(small, "tools/list", {})).result as { tools: { name: string; _meta?: { ui?: { resourceUri?: string } } }[] };
+    expect(tools.find((t) => t.name === "list_orders")?._meta?.ui?.resourceUri).toBe(WIDGETS.ordersTable.uri);
+    const pages = Object.values(WIDGETS).map((w) => w.uri as string);
+    for (const { _meta } of tools) if (_meta?.ui?.resourceUri) expect(pages).toContain(_meta.ui.resourceUri);
+  });
+
   it("a page isn't given to someone who isn't signed in", async () => {
     const { uri } = WIDGETS.ordersTable;
     const response = await exports.default!.fetch(`${BASE}/mcp`, {

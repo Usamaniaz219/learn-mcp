@@ -7,7 +7,7 @@ that file out at a `ui://` address, see `src/widgets.ts`.
 
 | Folder | What it is |
 | --- | --- |
-| `orders-table/` | the orders table (a starter page for now) |
+| `orders-table/` | the orders table, opened by `list_orders` |
 | `shared/` | what every screen uses: colours, and the messages to and from the chat |
 
 `npm run dev`, `npm test` and `npm run deploy` pack the screens first.

@@ -22,6 +22,7 @@
 // lives in Neon Postgres, reached through src/db.ts. Three read-only tools sit
 // on top of it; the SQL behind them is fixed and reviewed (src/sales.ts), and
 // the model only ever picks from named options.
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer, type ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { DatabaseError, forTenant } from "./db";
@@ -54,7 +55,7 @@ import { SearchUnavailable, findProducts, savePolicy, searchPolicy } from "./sea
 import { TOP_PASSAGES } from "./search-sql";
 import type { TenantContext } from "./tenant";
 import { logToolCalls } from "./tool-log";
-import { WIDGETS_EXTENSION, registerWidgets } from "./widgets";
+import { WIDGETS, WIDGETS_EXTENSION, registerWidgets } from "./widgets";
 
 // A result row: column name -> a text, number or empty value.
 const rowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
@@ -234,12 +235,15 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
   );
 
   // ---- list_orders --------------------------------------------------------
-  server.registerTool(
+  // registerAppTool is registerTool plus the pointer to a screen (_meta.ui). An
+  // app that shows no screens ignores the pointer and uses the text answer.
+  registerAppTool(
+    server,
     "list_orders",
     {
       title: "List orders",
       description:
-        "List the signed-in user's company's orders, newest first, one page at a time. Each order shows its number, date, customer, number of lines, units and total in PKR. Filter by a date range, a customer's email or a product name. When the result has a next_cursor, call again with that cursor (and the same filters) for the next page; no next_cursor means this was the last page. Use get_sales_summary for totals instead of paging through everything.",
+        "List the signed-in user's company's orders, newest first, one page at a time. Each order shows its number, date, customer, number of lines, units and total in PKR. Filter by a date range, a customer's email or a product name. When the result has a next_cursor, call again with that cursor (and the same filters) for the next page; no next_cursor means this was the last page. Use get_sales_summary for totals instead of paging through everything. In apps that show screens, the orders appear as a table in the chat, so don't write the rows out again: add only what the user asked about them.",
       inputSchema: z.strictObject({
         from: isoDate.optional().describe("Optional: only orders on or after this date, YYYY-MM-DD."),
         to: isoDate.optional().describe("Optional: only orders on or before this date, YYYY-MM-DD."),
@@ -263,6 +267,7 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
         next_cursor: z.string().nullable(),
       }),
       annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: WIDGETS.ordersTable.uri } },
     },
     async ({ from, to, customer_email, product_name, limit, cursor }) => {
       if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");

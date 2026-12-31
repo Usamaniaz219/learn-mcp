@@ -39,6 +39,14 @@ describe("list_orders", () => {
     }
   });
 
+  // Claude cuts a tool's answer at about 150,000 characters, and the table would
+  // then get nothing it can read. The largest page must stay far below that.
+  it("keeps the largest page small enough for every app", async () => {
+    const reply = await callTool(seeded, "list_orders", { limit: 50 });
+    expect((reply.result!.structuredContent!.orders as Order[]).length).toBe(50);
+    expect(JSON.stringify(reply.result).length).toBeLessThan(50_000);
+  });
+
   it("returns the newest 20 orders and a cursor for the next page", async () => {
     const reply = await callTool(seeded, "list_orders", {});
     const { orders, next_cursor } = reply.result!.structuredContent as { orders: Order[]; next_cursor: string | null };

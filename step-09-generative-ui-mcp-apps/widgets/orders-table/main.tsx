@@ -1,13 +1,13 @@
-// The orders table. A starter page for now: it only proves that the packed
-// page opens and can talk to the chat. The real table comes next.
+// The orders table: the screen of list_orders. It gets the tool's answer from
+// the chat and hands it to view.tsx to draw.
 import { createRoot } from "react-dom/client";
 import { useWidget } from "../shared/use-widget";
+import "./orders-table.css";
+import { OrdersTable, readOrders } from "./view";
 
-function OrdersTable() {
-  const { status } = useWidget("orders-table");
-  if (status === "failed") return <p role="alert">This screen couldn't connect to the chat. The answer is in the text above or below.</p>;
-  if (status === "connecting") return <p role="status">Loading…</p>;
-  return <p>The orders table will be here.</p>;
+function Screen() {
+  const { state, input, locale } = useWidget("orders-table", readOrders);
+  return <OrdersTable state={state} input={input} locale={locale} />;
 }
 
-createRoot(document.getElementById("root")!).render(<OrdersTable />);
+createRoot(document.getElementById("root")!).render(<Screen />);
