@@ -109,6 +109,7 @@ describe("no tool takes a company or a user from its input", () => {
       search_sales_policy: { question: "How much discount?" },
       add_policy_document: { document: "returns", text: "No returns." },
       find_products: { looking_for: "a cold bottle" },
+      open_order_form: {},
       create_order: { customer_email: "x@y.test", items: [{ product_name: "Pen", quantity: 1 }] },
       list_company_members: {},
       list_my_companies: {},

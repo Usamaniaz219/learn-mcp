@@ -26,7 +26,7 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer, type ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { DatabaseError, forTenant } from "./db";
-import { OrderProblem, createOrder } from "./orders";
+import { OrderProblem, createOrder, orderFormLists } from "./orders";
 import {
   BUSINESS_TABLES,
   COMPARISON_NAMES,
@@ -301,12 +301,13 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
   );
 
   // ---- get_sales_summary --------------------------------------------------
-  server.registerTool(
+  registerAppTool(
+    server,
     "get_sales_summary",
     {
       title: "Summarize sales",
       description:
-        "Totals of the signed-in user's company's sales, grouped by month, product or customer, for all time or a date range: revenue in PKR, number of orders and units sold per group, plus the grand total. Use it for 'how much did we sell', trends, and top products or customers. It returns totals, not individual orders; use list_orders to see orders.",
+        "Totals of the signed-in user's company's sales, grouped by month, product or customer, for all time or a date range: revenue in PKR, number of orders and units sold per group, plus the grand total. Use it for 'how much did we sell', trends, and top products or customers. It returns totals, not individual orders; use list_orders to see orders. In apps that show screens, the groups appear as a bar chart in the chat, so don't write every number out again: add what stands out.",
       inputSchema: z.strictObject({
         group_by: z.enum(SUMMARY_GROUPS).describe(SUMMARY_GROUPS.map((g) => `${g}: ${SUMMARIES[g].about}`).join("; ")),
         from: isoDate.optional().describe("Optional: only sales on or after this date, YYYY-MM-DD."),
@@ -319,6 +320,7 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
         total: z.object({ revenue: z.number(), orders: z.number(), units: z.number() }),
       }),
       annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: WIDGETS.salesChart.uri } },
     },
     async ({ group_by, from, to, top }) => {
       if (from && to && from > to) return toolError("'from' is after 'to'. Swap the two dates and try again.");
@@ -406,13 +408,56 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     },
   );
 
+  // ---- open_order_form ----------------------------------------------------
+  // create_order saves the moment it is called, so it can't be the tool that
+  // opens an empty form. This one only reads. The form then calls create_order
+  // itself, through the chat app, when the person presses the button.
+  registerAppTool(
+    server,
+    "open_order_form",
+    {
+      title: "Open the order form",
+      description:
+        "Open a form in the chat where the user fills in a new order (customer, products, quantities, date) and saves it with a button. It saves nothing by itself. Use it when the user wants to add an order but hasn't given every detail, or asks for a form. Pass what they already said to fill it in. After opening it, don't call create_order yourself: the form does that. If the user can't see a form, ask for the details in the chat and use create_order.",
+      inputSchema: z.strictObject({
+        customer_email: z.string().trim().max(200).optional().describe("Optional: the customer's email, if the user named one."),
+        items: z
+          .array(
+            z.strictObject({
+              product_name: z.string().trim().min(1).max(100).describe("The product's exact name in the catalog."),
+              quantity: z.number().int().min(1).max(1000).default(1).describe("How many, 1 to 1000."),
+            }),
+          )
+          .max(20)
+          .optional()
+          .describe("Optional: products the user already named."),
+      }),
+      outputSchema: z.object({
+        customers: z.array(z.object({ name: z.string(), email: z.string() })),
+        products: z.array(z.object({ name: z.string(), price: z.number() })),
+        more_customers: z.boolean(),
+        more_products: z.boolean(),
+      }),
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: WIDGETS.orderForm.uri } },
+    },
+    async () => {
+      // The page reads the prefilled values from the tool's input itself.
+      const lists = await forTenant(env, tenant, (db) => orderFormLists(db, tenant.orgId));
+      const text =
+        `The order form is open, with ${lists.customers.length} customer(s) and ${lists.products.length} product(s) to choose from. ` +
+        "Nothing is saved yet: the user fills it in and presses Create order.";
+      return { content: [{ type: "text" as const, text }], structuredContent: { ...lists } };
+    },
+  );
+
   // ---- create_order -------------------------------------------------------
   server.registerTool(
     "create_order",
     {
       title: "Create an order",
       description:
-        "Record a NEW sales order for the signed-in user's company: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved. Use it only when the user clearly asks to record or place an order; confirm the customer, products and quantities with the user first. Returns the new order number, its lines and total in PKR.",
+        "Record a NEW sales order for the signed-in user's company: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved. Use it only when the user clearly asks to record or place an order; confirm the customer, products and quantities with the user first. When details are missing, use open_order_form instead. Returns the new order number, its lines and total in PKR.",
       inputSchema: z.strictObject({
         customer_email: z.string().trim().email().max(200).describe("The customer's email, as stored for your company."),
         items: z

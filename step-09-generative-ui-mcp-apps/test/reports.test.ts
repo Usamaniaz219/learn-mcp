@@ -151,6 +151,12 @@ describe("get_sales_summary", () => {
     expect(groups.reduce((s, g) => s + g.orders, 0)).toBe(total.orders);
   });
 
+  it("by month: a limit keeps the LATEST months, still oldest first", async () => {
+    const months = async (top: number) =>
+      ((await callTool(seeded, "get_sales_summary", { group_by: "month", top })).result!.structuredContent!.groups as { month: string }[]).map((g) => g.month);
+    expect(await months(3)).toEqual((await months(24)).slice(-3));
+  });
+
   it("by product: the top 3, highest revenue first, while the total still covers every product", async () => {
     const reply = await callTool(seeded, "get_sales_summary", { group_by: "product", top: 3 });
     const { groups, total } = reply.result!.structuredContent as {

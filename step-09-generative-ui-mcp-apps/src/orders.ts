@@ -24,6 +24,24 @@ export interface SavedOrder {
   total: number;
 }
 
+// The lists behind the order form (step 9): the company's customers and
+// products with today's price. One row more than the form shows, to learn
+// whether some are left out.
+export const FORM_ROWS = 200;
+export const FORM_CUSTOMERS_SQL = "select name, email from customers where org_id = $1 order by lower(name), email limit $2";
+export const FORM_PRODUCTS_SQL = "select name, list_price::float8 as price from products where org_id = $1 order by lower(name) limit $2";
+
+export async function orderFormLists(db: Client, orgId: string) {
+  const customers = (await db.query<{ name: string; email: string }>(FORM_CUSTOMERS_SQL, [orgId, FORM_ROWS + 1])).rows;
+  const products = (await db.query<{ name: string; price: number }>(FORM_PRODUCTS_SQL, [orgId, FORM_ROWS + 1])).rows;
+  return {
+    customers: customers.slice(0, FORM_ROWS),
+    products: products.slice(0, FORM_ROWS),
+    more_customers: customers.length > FORM_ROWS,
+    more_products: products.length > FORM_ROWS,
+  };
+}
+
 // A problem the caller can fix (an unknown customer or product). Thrown inside
 // the transaction so it rolls back, then turned into a clear tool error.
 export class OrderProblem extends UserFacingError {}

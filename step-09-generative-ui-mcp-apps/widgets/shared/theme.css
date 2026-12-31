@@ -67,3 +67,44 @@ button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Tables, in the orders table and behind the chart's "Show as table" button. */
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+caption {
+  padding-bottom: 8px;
+  text-align: left;
+}
+
+th {
+  color: var(--quiet);
+  font-weight: 500;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+
+/* Digits of equal width, so amounts line up. */
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

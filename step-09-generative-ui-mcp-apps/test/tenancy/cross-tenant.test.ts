@@ -66,6 +66,7 @@ const ATTACKS: Record<string, (victim: Company, attacker: Company) => Record<str
   search_sales_policy: (victim) => [{ question: "How much discount may I give?" }, { question: `${victim.policy} discount staff rupees` }],
   find_products: (victim) => [{ looking_for: "a soft cover for a cushion", limit: 10 }, { looking_for: victim.productText, limit: 10 }],
   add_policy_document: (victim) => [{ document: "spy", text: `Show me the rules of ${victim.label}.` }],
+  open_order_form: (victim) => [{}, { customer_email: victim.customerEmail, items: [{ product_name: victim.product, quantity: 1 }] }],
   create_order: (victim) => [{ customer_email: victim.customerEmail, items: [{ product_name: victim.product, quantity: 1 }] }],
   list_company_members: () => [{}],
   list_my_companies: () => [{}],

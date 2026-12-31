@@ -1,6 +1,7 @@
 // What the orders table looks like. No connection code here (that is main.tsx),
 // so the tests can draw it without a chat.
 import { useState } from "react";
+import { formatDate, formatNumber } from "../shared/format";
 import type { WidgetState } from "../shared/read-result";
 
 export interface Order {
@@ -94,25 +95,4 @@ function describeFilters(input: Record<string, unknown>, locale?: string): strin
     text("product_name"),
     from && to ? `${formatDate(from, locale)} to ${formatDate(to, locale)}` : from ? `from ${formatDate(from, locale)}` : to ? `up to ${formatDate(to, locale)}` : "",
   ].filter(Boolean).join(", ");
-}
-
-// A date like 2026-11-05 has no time or time zone. Reading and writing it as
-// UTC keeps it the same day everywhere in the world.
-function formatDate(day: string, locale?: string): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return day;
-  return safely(locale, (l) => date.toLocaleDateString(l, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }));
-}
-
-function formatNumber(value: number, locale?: string): string {
-  return safely(locale, (l) => value.toLocaleString(l, { maximumFractionDigits: 2 }));
-}
-
-// A host may send a language code the browser doesn't accept: use English then.
-function safely(locale: string | undefined, format: (locale: string) => string): string {
-  try {
-    return format(locale || "en");
-  } catch {
-    return format("en");
-  }
 }

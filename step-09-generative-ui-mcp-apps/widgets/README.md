@@ -8,6 +8,8 @@ that file out at a `ui://` address, see `src/widgets.ts`.
 | Folder | What it is |
 | --- | --- |
 | `orders-table/` | the orders table, opened by `list_orders` |
+| `sales-chart/` | the bar chart, opened by `get_sales_summary` |
+| `order-form/` | the order form, opened by `open_order_form`; its button calls `create_order` |
 | `shared/` | what every screen uses: colours, and the messages to and from the chat |
 
 `npm run dev`, `npm test` and `npm run deploy` pack the screens first.

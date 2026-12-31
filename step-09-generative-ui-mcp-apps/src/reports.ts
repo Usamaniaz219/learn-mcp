@@ -121,14 +121,19 @@ const SUMMARY_COLUMNS = `
 
 export const SUMMARIES = {
   month: {
-    about: "one row per month, oldest first",
+    about: "one row per month, oldest first (the latest months when there are more than top)",
+    // Newest first inside, so the limit keeps the LATEST months, then turned
+    // round for the chart. With the limit on oldest-first rows, the thirteenth
+    // month of sales would never have been shown.
     sql: `
+  select * from (
   select to_char(o.ordered_at, 'YYYY-MM') as month,${SUMMARY_COLUMNS}
   ${SUMMARY_FROM}
   ${SUMMARY_WHERE}
    group by 1
-   order by 1
-   limit $4`,
+   order by 1 desc
+   limit $4) latest
+   order by month`,
   },
   product: {
     about: "one row per product, highest revenue first",

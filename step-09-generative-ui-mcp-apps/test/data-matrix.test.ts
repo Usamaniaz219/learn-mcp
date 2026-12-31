@@ -14,6 +14,7 @@
 //   7. the query check               catches what row-level security hides
 //
 // Which check catches which planted bug is written up in NOTES.md.
+import { FORM_CUSTOMERS_SQL, FORM_PRODUCTS_SQL } from "../src/orders";
 import { env } from "cloudflare:workers";
 import type { Client } from "pg";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -402,6 +403,7 @@ describe("7. the query check: every fixed query filters on the company by itself
     for (const g of SUMMARY_GROUPS) queries.push([`summary ${g}`, SUMMARIES[g].sql, [orgA, null, null, 24]]);
     queries.push(["summary total", SUMMARY_TOTAL_SQL, [orgA, null, null]]);
     queries.push(["list_orders", LIST_ORDERS_SQL, [orgA, null, null, null, null, null, null, 500]]);
+    queries.push(["order form customers", FORM_CUSTOMERS_SQL, [orgA, 500]], ["order form products", FORM_PRODUCTS_SQL, [orgA, 500]]);
 
     for (const [name, sql, values] of queries) {
       const underRls = await forTenant(env, { orgId: orgA, tier: "shared", database: "HYPERDRIVE" }, async (db) => (await db.query(sql, values)).rows);
