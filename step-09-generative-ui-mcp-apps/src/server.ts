@@ -109,7 +109,7 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Describe the sales database",
       description:
-        "Describe the design of the sales database: its five tables (categories, customers, products, orders, order_items), each table's columns and types, and its keys and rules (primary keys, foreign keys, UNIQUE and CHECK constraints). Use this when the user asks how the data is organised, what a table holds, or how tables link. It returns no data rows; use answer_business_question for numbers.",
+        "Describe the design of the sales database: its five tables (categories, customers, products, orders, order_items), each table's columns and types, and its keys and rules (primary keys, foreign keys, UNIQUE and CHECK constraints). Use this when the user asks how the data is organised, what a table holds, or how tables link. It returns no data rows; get_sales_summary and answer_business_question return numbers.",
       inputSchema: z.strictObject({}),
       outputSchema: z.object({
         tables: z.array(
@@ -157,7 +157,9 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Answer a sales question",
       description:
-        "Answer a business question about the signed-in user's company's sales by choosing one of ten named questions. Use it for revenue, best-selling products, best customers, categories, cities, order values, repeat or inactive customers, slow sellers and price changes. Pick the closest question; the server runs fixed, reviewed SQL, so you never write SQL. Questions:\n" +
+        "Answer a special question about the signed-in user's company's sales, in text only, by choosing one of ten named questions. " +
+        "Use it for sales by city or category, average order value, repeat or inactive customers, slow sellers and price changes. " +
+        "Sales by month, product or customer are better shown by get_sales_summary, which draws a chart and takes any dates. The server runs fixed, reviewed SQL for the chosen question. Questions:\n" +
         QUESTION_NAMES.map((q) => `- ${q}: ${QUESTIONS[q].about}`).join("\n"),
       inputSchema: z.strictObject({
         question: z.enum(QUESTION_NAMES).describe("Which question to answer."),
@@ -243,7 +245,12 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "List orders",
       description:
-        "List the signed-in user's company's orders, newest first, one page at a time. Each order shows its number, date, customer, number of lines, units and total in PKR. Filter by a date range, a customer's email or a product name. When the result has a next_cursor, call again with that cursor (and the same filters) for the next page; no next_cursor means this was the last page. Use get_sales_summary for totals instead of paging through everything. In apps that show screens, the orders appear as a table in the chat, so don't write the rows out again: add only what the user asked about them.",
+        "Show the signed-in user's company's single orders as a TABLE in the chat, newest first: number, date, customer, lines, units and total in PKR. " +
+        "Use it when the user wants to see, find or check orders: 'show my latest orders', 'what did Hira order', 'orders from last week', 'was my order saved?'. " +
+        "Filter by a date range, a customer's email or a product name; limit sets how many. " +
+        "Not for totals, trends or rankings ('how much', 'best', 'per month'): get_sales_summary adds those up. Not for making an order: open_order_form does that. " +
+        "It returns one page; when next_cursor is set, the same call with that cursor returns the next page, and no next_cursor means the last page. " +
+        "In apps that show screens the user already sees every row, so a short comment is enough. Other apps show only the text, so there the rows belong in the answer.",
       inputSchema: z.strictObject({
         from: isoDate.optional().describe("Optional: only orders on or after this date, YYYY-MM-DD."),
         to: isoDate.optional().describe("Optional: only orders on or before this date, YYYY-MM-DD."),
@@ -307,7 +314,11 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Summarize sales",
       description:
-        "Totals of the signed-in user's company's sales, grouped by month, product or customer, for all time or a date range: revenue in PKR, number of orders and units sold per group, plus the grand total. Use it for 'how much did we sell', trends, and top products or customers. It returns totals, not individual orders; use list_orders to see orders. In apps that show screens, the groups appear as a bar chart in the chat, so don't write every number out again: add what stands out.",
+        "Show the signed-in user's company's sales added up, as a BAR CHART in the chat: revenue in PKR, orders and units per month, product or customer, plus the grand total. " +
+        "Use it for how much was sold, trends, comparisons and rankings: 'how are my sales going', 'compare my months', 'best-selling products', 'who are my top customers', 'draw a chart of...'. " +
+        "group_by month shows change over time; product or customer shows a ranking. For one period, such as 'how was November?', set from and to and group by product. " +
+        "Not for single orders: list_orders shows those. It can't group by city or category, or find inactive customers or slow products: answer_business_question does. " +
+        "In apps that show screens the user already sees every bar, so a short comment on what stands out is enough. Other apps show only the text, so there the numbers belong in the answer.",
       inputSchema: z.strictObject({
         group_by: z.enum(SUMMARY_GROUPS).describe(SUMMARY_GROUPS.map((g) => `${g}: ${SUMMARIES[g].about}`).join("; ")),
         from: isoDate.optional().describe("Optional: only sales on or after this date, YYYY-MM-DD."),
@@ -380,7 +391,7 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Find products by meaning",
       description:
-        "Find products in the signed-in user's company's catalog whose descriptions are closest in MEANING to what the user describes, e.g. 'something to keep water cold' or 'a gift for someone who writes'. Use it when the user describes a need instead of naming a product. Returns each product's name, category, description, today's list price in PKR and similarity (1 = same meaning), nearest first. Recommend only products it returns, by their exact name. If abstained is true, tell the user that the catalog has nothing like that. It shows no sales figures; use answer_business_question for those.",
+        "Find products in the signed-in user's company's catalog whose descriptions are closest in MEANING to what the user describes, e.g. 'something to keep water cold' or 'a gift for someone who writes'. Use it when the user describes a need instead of naming a product. Returns each product's name, category, description, today's list price in PKR and similarity (1 = same meaning), nearest first. Recommend only products it returns, by their exact name. If abstained is true, tell the user that the catalog has nothing like that. It shows no sales figures; get_sales_summary has those.",
       inputSchema: z.strictObject({
         looking_for: z.string().trim().min(3).max(300).describe("What the user needs, in their own words."),
         limit: z.number().int().min(1).max(10).default(3).describe("At most this many products, 1 to 10. Default 3."),
@@ -418,7 +429,11 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Open the order form",
       description:
-        "Open a form in the chat where the user fills in a new order (customer, products, quantities, date) and saves it with a button. It saves nothing by itself. Use it when the user wants to add an order but hasn't given every detail, or asks for a form. Pass what they already said to fill it in. After opening it, don't call create_order yourself: the form does that. If the user can't see a form, ask for the details in the chat and use create_order.",
+        "Open a FORM in the chat where the user makes a new order: customer, products, quantities and date, with lists to choose from. " +
+        "Use it when the user wants to add, enter or place an order and a customer, product or quantity is still missing, or when they ask for a form: 'I want to add an order', 'new order for Hira', 'someone just bought mugs'. " +
+        "What the user already said goes in customer_email and items, and the form starts with it; anything unknown can be left out. " +
+        "Opening it saves nothing. The user presses the form's button, and the form itself calls create_order, so a second create_order call would save the order twice. " +
+        "Not for looking at orders: list_orders does that. In an app that shows no screens there is no form to fill in: there, the details come from the chat and create_order saves them.",
       inputSchema: z.strictObject({
         customer_email: z.string().trim().max(200).optional().describe("Optional: the customer's email, if the user named one."),
         items: z
@@ -457,7 +472,10 @@ export function createServer(env: Env, _notify: ServerNotifier, tenant: TenantCo
     {
       title: "Create an order",
       description:
-        "Record a NEW sales order for the signed-in user's company: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved. Use it only when the user clearly asks to record or place an order; confirm the customer, products and quantities with the user first. When details are missing, use open_order_form instead. Returns the new order number, its lines and total in PKR.",
+        "Save a NEW sales order for the signed-in user's company straight away, without a form: one customer (by email) and 1 to 20 lines, each a product (by its exact name) and a quantity. " +
+        "Use it only when the user clearly asks to record an order and has given the customer, every product and every quantity, and has confirmed them. " +
+        "When something is missing, open_order_form lets the user choose it from lists. Not for an order that the user is making in that form: the form saves it. " +
+        "Each line is charged at the product's current list price. The order and all its lines are saved together, or nothing is saved; calling it twice saves two orders. Returns the new order number, its lines and total in PKR.",
       inputSchema: z.strictObject({
         customer_email: z.string().trim().email().max(200).describe("The customer's email, as stored for your company."),
         items: z

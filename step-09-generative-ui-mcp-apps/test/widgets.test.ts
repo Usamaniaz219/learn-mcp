@@ -54,6 +54,21 @@ describe("the screens", () => {
     });
   });
 
+  // The model sees only names and descriptions when it picks a tool. No test can
+  // prove that it picks well (evals/widget-prompts.md is for that), but a
+  // description that sends it to a tool that doesn't exist is a plain mistake.
+  it("descriptions name the screen, and point only to tools that exist", async () => {
+    const { tools } = (await rpc(small, "tools/list", {})).result as { tools: { name: string; description: string }[] };
+    const text = Object.fromEntries(tools.map((t) => [t.name, t.description]));
+    expect(text.list_orders).toMatch(/\bTABLE\b/);
+    expect(text.get_sales_summary).toMatch(/\bCHART\b/);
+    expect(text.open_order_form).toMatch(/\bFORM\b/);
+    const named = /\b(?:list|get|open|create|answer|find|search|describe|compare|add|update|invite|remove)_[a-z_]+\b/g;
+    for (const [tool, description] of Object.entries(text)) {
+      for (const [other] of description.matchAll(named)) expect(Object.keys(text), `${tool} points to ${other}`).toContain(other);
+    }
+  });
+
   it("a page isn't given to someone who isn't signed in", async () => {
     const { uri } = WIDGETS.ordersTable;
     const response = await exports.default!.fetch(`${BASE}/mcp`, {

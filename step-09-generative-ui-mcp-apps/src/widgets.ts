@@ -17,19 +17,19 @@ export const WIDGETS = {
   ordersTable: {
     uri: "ui://stockroom/orders-table.html",
     title: "Orders table",
-    description: "A page of the company's orders, as a table.",
+    description: "Table of single orders, newest first: number, date, customer, units and total. Opened by list_orders.",
     html: ordersTable,
   },
   salesChart: {
     uri: "ui://stockroom/sales-chart.html",
     title: "Sales chart",
-    description: "A bar chart of the company's sales by month, product or customer.",
+    description: "Bar chart of sales added up by month, product or customer, with the total. Opened by get_sales_summary.",
     html: salesChart,
   },
   orderForm: {
     uri: "ui://stockroom/order-form.html",
     title: "Order form",
-    description: "A form that saves a new order with the create_order tool.",
+    description: "Form for a new order: customer, products, quantities and date. Opened by open_order_form; its button calls create_order.",
     html: orderForm,
   },
 } as const;
