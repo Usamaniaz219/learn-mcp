@@ -1,0 +1,17 @@
+{
+  "pass_mark": { "found": 10, "abstained": 2 },
+  "questions": [
+    { "company": "small-shop", "question": "How much can I knock off the price without asking anyone?", "expect": { "document": "discounts", "line": 1 } },
+    { "company": "small-shop", "question": "The customer opened the box. Can they send it back?", "expect": { "document": "returns", "line": 2 } },
+    { "company": "small-shop", "question": "How many days do people have to bring something back?", "expect": { "document": "returns", "line": 1 } },
+    { "company": "small-shop", "question": "When must a customer pay our invoice?", "expect": { "document": "credit-terms", "line": 3 } },
+    { "company": "small-shop", "question": "Can a brand new customer buy now and pay later?", "expect": { "document": "credit-terms", "line": 1 } },
+    { "company": "small-shop", "question": "What is the capital of France?", "expect": "abstain" },
+    { "company": "retailer", "question": "How much can I knock off the price without asking anyone?", "expect": { "document": "discounts", "line": 1 } },
+    { "company": "retailer", "question": "The customer opened the box. Can they send it back?", "expect": { "document": "returns", "line": 2 } },
+    { "company": "retailer", "question": "How many days do people have to bring something back?", "expect": { "document": "returns", "line": 1 } },
+    { "company": "retailer", "question": "When must a customer pay our invoice?", "expect": { "document": "credit-terms", "line": 3 } },
+    { "company": "retailer", "question": "Can a brand new customer buy now and pay later?", "expect": { "document": "credit-terms", "line": 1 } },
+    { "company": "retailer", "question": "How many holidays do we get each year?", "expect": "abstain" }
+  ]
+}

@@ -1,0 +1,59 @@
+# Runs on GitHub after every push that touches step 9: the type check, all the
+# tests, and the search's exam (npm run eval:retrieval). A red cross means one
+# of them got worse.
+#
+# No secrets and no Neon: the databases live in a throwaway Postgres next to
+# the job, and the test embedder stands in for bge-m3. The passwords below
+# protect nothing, because everything is deleted when the job ends.
+name: Step 09
+
+on:
+  push:
+    paths: ["step-09-generative-ui-mcp-apps/**", ".github/workflows/step-09.yml"]
+  pull_request:
+    paths: ["step-09-generative-ui-mcp-apps/**", ".github/workflows/step-09.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: step-09-generative-ui-mcp-apps
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: neondb_owner
+          POSTGRES_PASSWORD: throwaway
+          POSTGRES_DB: neondb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U neondb_owner -d neondb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://neondb_owner:throwaway@127.0.0.1:5432/neondb
+      TEST_DATABASE_URL: postgresql://neondb_owner:throwaway@127.0.0.1:5432/stockroom_ci_test
+      BETTER_AUTH_SECRET: throwaway-secret-only-for-this-job-0123456789
+      EMBEDDINGS: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-09-generative-ui-mcp-apps/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Prepare the databases
+        run: |
+          node scripts/migrate.ts
+          psql "$DATABASE_URL" -c "create database stockroom_ci_test"
+      - run: npm test
+      - run: npm run eval:retrieval
