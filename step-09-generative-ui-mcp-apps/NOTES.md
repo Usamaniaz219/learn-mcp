@@ -54,4 +54,12 @@ Claude was signed in to the small shop, and ChatGPT to the big retailer. All res
 
 ## Practice
 
+Practice: 1 A, 2 B, 3 C, 4 D, 5 A, 6 B, 7 D, 8 C, 9 B, 10 C, 11 B, 12 A, 13 D, 14 C, 15 A. Score: 14/15.
+
+Missed 11 (right answer D): I chose to send every page at once. The widget should ask the host to call the tool for the next page.
+
 ## Reflection
+
+1. I learned how to convert an MCP server into an MCP app, that is, with a UI attached.
+2. The difficult part is how to make a description efficient, to prevent wrong tool calls.
+3. I want to attach particular skills inside the MCP apps, so that tools are implemented efficiently.
